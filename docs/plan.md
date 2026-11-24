@@ -10,7 +10,7 @@
 
 ## Decisions
 - Hero line: "Connect Better, Remember More." (brand/UI only; never inside generated images)
-- Platform: Android + iOS together (both dev accounts held). Run in Expo Go while possible. Caveat: BLE (4.4 badge input) is a native module and cannot run in Expo Go; phone-mic AudioSource works in Expo Go. Dev build needed only if/when BLE lands.
+- Platform: Android first (team has Android phones), Expo Go. Run in Expo Go while possible. Caveat: BLE (4.4 badge input) is a native module and cannot run in Expo Go; phone-mic AudioSource works in Expo Go. Dev build needed only if/when BLE lands.
 - STT: OpenAI transcribe behind provider interface. Speaker labels (FR6) via gpt-4o-transcribe-diarize; per-segment confidence (FR13) to verify in Phase 3 (fallback: logprob-derived score or mark all segments "unrated").
 - Persona: Mahmoud Tatari name approved.
 - Context doc = NetBadge_PRD_Final.docx + NetBadge_SRD (1).docx -> docs/context.md.

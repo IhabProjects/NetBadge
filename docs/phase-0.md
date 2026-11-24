@@ -5,7 +5,7 @@
 4. FR7: agreed only if >=2 speakers and every speaker says yes; any no = declined; one voice/silence = unclear. C3 (zero false agreed) is the ship gate.
 5. Announcement text (FR3): "This conversation is being recorded for note taking, following Moroccan Law 09-08. If everyone agrees, please say yes. If anyone says no, the recording is deleted."
 6. Non-agreed shows as "Not recorded" + time + reason only (FR9). Delete = 2 taps, all copies (FR19).
-7. Decisions: hero "Connect Better, Remember More."; Android+iOS in Expo Go; STT OpenAI transcribe; persona Mahmoud Tatari approved.
+7. Decisions: hero "Connect Better, Remember More."; Android first in Expo Go; STT OpenAI transcribe; persona Mahmoud Tatari approved.
 8. Risk: BLE impossible in Expo Go -> needs dev build when badge input lands (4.4).
 9. Risk: OpenAI diarize model may lack per-segment confidence (FR13) -> resolve in Phase 3.
 10. Gap: TC-01..05 not in context doc -> define in Phase 3.
