@@ -402,7 +402,7 @@ function Pulse({ delay }: { delay: number }) {
 function EventResult({ e, matching, saving, disabled, onPick }: { e: DiscoveredEvent; matching: boolean; saving: boolean; disabled: boolean; onPick: () => void }) {
   return (
     <View style={s.result}>
-      <Flyer uri={e.imageUrl} label={e.title} />
+      {e.imageUrl ? <Flyer uri={e.imageUrl} label={e.title} /> : null}
       <View style={s.resultBody}>
         <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start' }}>
           <View style={{ flex: 1, gap: 2 }}>

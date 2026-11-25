@@ -83,15 +83,12 @@ export function DiscoverFeed() {
   if (!profile.city) return <SetCity onSet={(city) => update({ city })} />;
   if (!feed) return <ActivityIndicator style={{ marginTop: space.xxl }} color={color.accent} />;
 
-  // Events with a flyer first (they are easier to recognise), then by date.
-  const byPicture = (xs: CityEvent[]) => [...xs].sort((a, b) => Number(!!b.imageUrl) - Number(!!a.imageUrl) || a.startsAt - b.startsAt);
+  // Every event with a flyer first (big cards, by date), then the rest as compact rows.
   const forYou = feed.events.filter((e) => e.matches.length > 0);
-  const shown = byPicture(filter === 'you' ? forYou : feed.events);
-  const weekEnd = now + 7 * DAY;
-  const sections: [string, CityEvent[]][] = [
-    ['This week', shown.filter((e) => e.startsAt < weekEnd)],
-    ['Later this month', shown.filter((e) => e.startsAt >= weekEnd)],
-  ].filter(([, xs]) => (xs as CityEvent[]).length) as [string, CityEvent[]][];
+  const shown = [...(filter === 'you' ? forYou : feed.events)].sort((a, b) => a.startsAt - b.startsAt);
+  const featured = shown.filter((e) => e.imageUrl);
+  const more = shown.filter((e) => !e.imageUrl);
+  const soon = (e: CityEvent) => e.startsAt < now + 7 * DAY;
 
   return (
     <View>
@@ -140,18 +137,26 @@ export function DiscoverFeed() {
               ))}
             </View>
           ) : null}
-          {sections.map(([title, xs]) => (
-            <View key={title}>
-              <T variant="meta" style={s.sectionHeader}>
-                {title}
-              </T>
-              {xs.map((e, i) => (
-                <Animated.View key={e.id} entering={FadeInDown.delay(Math.min(i, 6) * 50).duration(260)}>
-                  <EventCard e={e} busy={planning === e.id} onPlan={() => void plan(e)} />
-                </Animated.View>
-              ))}
-            </View>
+          {featured.map((e, i) => (
+            <Animated.View key={e.id} entering={FadeInDown.delay(Math.min(i, 6) * 50).duration(260)}>
+              <EventCard e={e} soon={soon(e)} busy={planning === e.id} onPlan={() => void plan(e)} />
+            </Animated.View>
           ))}
+          {more.length ? (
+            <>
+              <T variant="meta" style={s.sectionHeader}>
+                More events
+              </T>
+              <View style={s.list}>
+                {more.map((e, i) => (
+                  <View key={e.id}>
+                    {i > 0 ? <View style={s.sep} /> : null}
+                    <CompactRow e={e} soon={soon(e)} busy={planning === e.id} onPlan={() => void plan(e)} />
+                  </View>
+                ))}
+              </View>
+            </>
+          ) : null}
           <Pressable onPress={() => router.push(`/event/find?city=${encodeURIComponent(feed.city)}` as never)} style={s.moreRow} accessibilityRole="button">
             <T variant="label" color={color.accent}>
               Search by field or keyword
@@ -163,14 +168,56 @@ export function DiscoverFeed() {
   );
 }
 
-function EventCard({ e, busy, onPlan }: { e: CityEvent; busy: boolean; onPlan: () => void }) {
+/** Event without a flyer: one structured row, no empty image box. */
+function CompactRow({ e, soon, busy, onPlan }: { e: CityEvent; soon: boolean; busy: boolean; onPlan: () => void }) {
+  const d = new Date(e.startsAt);
+  const planned = !!e.plannedEventId;
+  return (
+    <Pressable
+      onPress={() => (planned ? router.push(`/event/${e.plannedEventId}`) : e.url ? void Linking.openURL(e.url) : undefined)}
+      style={({ pressed }) => [s.row, pressed && { backgroundColor: color.chip }]}
+      accessibilityRole="button"
+      accessibilityLabel={`${e.title}, ${timeRange(e.startsAt, e.endsAt)}`}
+    >
+      <View style={[s.tile, soon && s.tileSoon]}>
+        <T style={[s.tileMonth, soon && { color: color.onAccent }]}>{d.toLocaleDateString(undefined, { month: 'short' }).toUpperCase()}</T>
+        <T style={[s.tileDay, soon && { color: color.onAccent }]}>{d.getDate()}</T>
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <T variant="body" style={{ fontFamily: font.bodyMedium }} numberOfLines={2}>
+          {e.title}
+        </T>
+        <T variant="caption" numberOfLines={1}>
+          {[d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), e.venue].filter(Boolean).join(' · ')}
+        </T>
+        {e.matches.length ? (
+          <View style={s.inlineForYou}>
+            <Sparkles size={11} strokeWidth={2} color={color.accent} />
+            <T variant="caption" color={color.accent} style={{ fontFamily: font.bodyMedium }}>
+              For you
+            </T>
+          </View>
+        ) : null}
+      </View>
+      {planned ? (
+        <CalendarCheck size={20} strokeWidth={1.75} color={color.accent} />
+      ) : (
+        <Pressable onPress={onPlan} disabled={busy} hitSlop={8} style={s.planSmall} accessibilityRole="button" accessibilityLabel={`Plan to go to ${e.title}`}>
+          {busy ? <ActivityIndicator size="small" color={color.onAccent} /> : <T variant="label" color={color.onAccent}>Plan</T>}
+        </Pressable>
+      )}
+    </Pressable>
+  );
+}
+
+function EventCard({ e, soon, busy, onPlan }: { e: CityEvent; soon: boolean; busy: boolean; onPlan: () => void }) {
   const d = new Date(e.startsAt);
   const planned = !!e.plannedEventId;
   return (
     <View style={s.card}>
       <View>
         <Flyer uri={e.imageUrl} label={e.title} />
-        <View style={s.dateBadge}>
+        <View style={[s.dateBadge, soon && s.dateBadgeSoon]}>
           <T style={s.dateMonth}>{d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase()}</T>
           <T style={s.dateDay}>{d.getDate()}</T>
           <T style={s.dateMonth}>{d.toLocaleDateString(undefined, { month: 'short' }).toUpperCase()}</T>
@@ -294,6 +341,16 @@ const s = StyleSheet.create({
   seg: { flexDirection: 'row', backgroundColor: color.chip, borderRadius: 10, padding: 2, marginBottom: space.sm },
   segItem: { flex: 1, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   segOn: { backgroundColor: color.surface, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+  list: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle, overflow: 'hidden', marginBottom: space.lg },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: color.borderSubtle, marginLeft: 76 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md },
+  tile: { width: 46, height: 50, borderRadius: 12, backgroundColor: 'rgba(31,59,92,0.08)', alignItems: 'center', justifyContent: 'center' },
+  tileSoon: { backgroundColor: color.accent },
+  tileMonth: { fontFamily: font.bodyMedium, fontSize: 10, lineHeight: 12, letterSpacing: 0.6, color: color.accent },
+  tileDay: { fontFamily: font.display, fontSize: 20, lineHeight: 24, color: color.accent },
+  inlineForYou: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  planSmall: { height: 34, minWidth: 64, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
+  dateBadgeSoon: { borderWidth: 2, borderColor: color.accent },
   sectionHeader: { marginLeft: space.xs, marginTop: space.md, marginBottom: space.sm, textTransform: 'uppercase', fontSize: 12, letterSpacing: 0.4 },
   card: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle, overflow: 'hidden', marginBottom: space.lg },
   dateBadge: { position: 'absolute', top: space.md, left: space.md, backgroundColor: color.surface, borderRadius: 12, paddingHorizontal: space.sm, paddingVertical: 6, alignItems: 'center', minWidth: 50 },
