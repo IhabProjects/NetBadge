@@ -453,7 +453,7 @@ All `/v1` routes need `Authorization: Bearer <token>`, except `register`.
 | `GET` `POST` | `/v1/events` | Events with counts, goal, brief, ranking, top contact and open promises; create one (its time window adopts nearby conversations) |
 | `GET` `PATCH` `DELETE` | `/v1/events/:id` | Detail with conversations; set the goal, apply a finder result |
 | `POST` | `/v1/events/find` | Event finder agent (calendar entry, link, words, city, time) |
-| `POST` | `/v1/events/discover` | Discover agent: events in a city and time window, by field and keyword, with flyers |
+| `POST` `GET` | `/v1/events/discover` · `/discover/:job` | Discover agent: starts 4 parallel search lanes (Luma/Meetup, Eventbrite, incubators/universities, LinkedIn/organizers) and returns a job; poll for events with flyers as each lane finishes; `page` + `exclude` for more |
 | `POST` | `/v1/events/:id/rank` · `/prep` | Ranking agent · prep agent |
 | `PUT` | `/v1/conversations/:id/event` | Move a conversation to another event |
 | `POST` | `/v1/conversations/:id/followup` · `/followup/sent` | Draft a follow-up · log that it was sent (PRD metric) |

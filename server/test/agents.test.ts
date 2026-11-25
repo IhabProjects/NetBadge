@@ -189,3 +189,29 @@ describe('events API (rules mode)', () => {
 });
 
 afterAll(() => prisma.$disconnect());
+
+describe('discover job (rules mode: no web search)', () => {
+  let app: FastifyInstance;
+  beforeAll(async () => {
+    app = await buildApp({ stt: new ScriptStt([AGREED]), llm: new RulesLlm() });
+  });
+  afterAll(() => app.close());
+
+  it('starts at once, reports every lane, finishes, and is private to its user', async () => {
+    const t = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>().token;
+    const now = Date.now();
+    const start = await app.inject({ method: 'POST', url: '/v1/events/discover', headers: { authorization: `Bearer ${t}` }, payload: { city: 'Rabat', from: now, to: now + 7 * 86_400_000 } });
+    expect(start.statusCode).toBe(200);
+    const { job } = start.json<{ job: string }>();
+    let r = { done: false, lanes: [] as { status: string }[], events: [] as unknown[] };
+    for (let i = 0; i < 50 && !r.done; i++) {
+      r = (await app.inject({ method: 'GET', url: `/v1/events/discover/${job}`, headers: { authorization: `Bearer ${t}` } })).json();
+      await new Promise((x) => setTimeout(x, 20));
+    }
+    expect(r.done).toBe(true);
+    expect(r.lanes).toHaveLength(4);
+    expect(r.events).toEqual([]);
+    const other = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>().token;
+    expect((await app.inject({ method: 'GET', url: `/v1/events/discover/${job}`, headers: { authorization: `Bearer ${other}` } })).statusCode).toBe(404);
+  });
+});

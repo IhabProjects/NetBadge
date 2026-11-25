@@ -104,6 +104,8 @@ export type EventCandidate = {
 };
 
 export type DiscoveredEvent = EventCandidate & { imageUrl: string; organizer: string };
+export type DiscoverLane = { id: string; label: string; status: 'searching' | 'done' | 'failed'; found: number };
+export type DiscoverJob = { events: DiscoveredEvent[]; lanes: DiscoverLane[]; done: boolean; page: number; elapsedMs: number };
 
 export type PromiseRow = PromiseItem & { conversationId: string; index: number; title: string; who: string; eventId: string | null; eventTitle: string; startedAt: number };
 export type Citation = { conversationId: string; quote: string; t: number; title: string };

@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { ask } from '../agents/ask.js';
 import { brainFor } from '../agents/brain.js';
 import { contactCard } from '../agents/contact.js';
-import { discoverEvents, findEvent } from '../agents/finder.js';
+import { findEvent, getDiscover, startDiscover } from '../agents/finder.js';
 import { draftFollowUp, LIMITS } from '../agents/followup.js';
 import { adoptConversations, profileOf, pruneEmptyAuto, readDetails, summaryText, updatePayload, writeDetails } from '../agents/library.js';
 import { prepEvent } from '../agents/prep.js';
@@ -193,24 +193,35 @@ export function agenticRoutes(r: FastifyInstance, deps: Deps) {
     return { candidates };
   });
 
-  /** Discover agent: all events in a city and time window, optionally by field/keyword, with flyers. */
+  /**
+   * Discover agent, progressive: starts parallel search lanes and returns a job id at once.
+   * Poll GET /v1/events/discover/:job; events appear as each lane finishes. "page" > 1 with
+   * `exclude` (titles/URLs already shown) finds more.
+   */
   r.post('/v1/events/discover', async (req) => {
     const b = z
       .object({
         city: z.string().min(1).max(100),
-        lat: z.number().optional(),
-        lon: z.number().optional(),
         from: z.number(),
         to: z.number(),
         fields: z.array(z.string()).max(6).default([]).transform((xs) => xs.filter((x) => [...INDUSTRIES, ...TOPICS].includes(x as never))),
         keywords: z.string().max(200).default(''),
         tz: z.string().max(60).optional(),
+        page: z.number().int().min(1).max(5).default(1),
+        exclude: z.array(z.string().max(300)).max(80).default([]),
       })
       .refine((x) => x.to > x.from && x.to - x.from <= 62 * 86_400_000, 'window')
       .parse(req.body);
-    const events = await discoverEvents(brain, b);
-    await logEvent('event_find', { userId: req.userId, data: { mode: 'discover', results: events.length, fields: b.fields.length, keywords: !!b.keywords } });
-    return { events };
+    const job = startDiscover(brain, req.userId, b, b.exclude, b.page);
+    await logEvent('event_find', { userId: req.userId, data: { mode: 'discover', page: b.page, fields: b.fields.length, keywords: !!b.keywords } });
+    return { job: job.id };
+  });
+
+  r.get('/v1/events/discover/:job', async (req, reply) => {
+    const { job } = req.params as { job: string };
+    const j = getDiscover(job, req.userId);
+    if (!j) return reply.code(404).send({ error: 'not_found' });
+    return { events: j.events, lanes: j.lanes, done: j.done, page: j.page, elapsedMs: Date.now() - j.startedAt };
   });
 
   /** Ranking agent: recompute for the event's goal (PRD N4). */

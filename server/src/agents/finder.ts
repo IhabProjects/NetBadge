@@ -182,17 +182,8 @@ export async function findEvent(b: Brain, input: FindInput): Promise<EventCandid
 
 // ---------- Discover: every event near a place, in a time window, optionally by field/keyword ----------
 
-export type DiscoverInput = { city: string; lat?: number; lon?: number; from: number; to: number; fields: string[]; keywords: string; tz?: string };
+export type DiscoverInput = { city: string; from: number; to: number; fields: string[]; keywords: string; tz?: string };
 export type Discovered = EventCandidate & { imageUrl: string; organizer: string };
-
-const DiscoverSchema = z.object({
-  events: z.array(
-    Candidate.extend({
-      organizer: z.string(),
-      imageUrl: z.string(),
-    }),
-  ),
-});
 
 const DISCOVER_SYSTEM = `You find networking, startup and business events for an entrepreneur. Search the web thoroughly (Luma, Eventbrite, Meetup, LinkedIn events, incubators, universities, chambers of commerce, organizer sites, news).
 Return up to 12 real, upcoming events in the city and date window given, best matches first. Only events with a known date inside the window. Never invent events, dates or URLs.
@@ -219,15 +210,29 @@ export async function pageImage(url: string): Promise<string> {
   }
 }
 
-export async function discoverEvents(b: Brain, input: DiscoverInput): Promise<Discovered[]> {
+/** Search lanes run in parallel so the first results arrive early. */
+export const LANES = [
+  { id: 'community', label: 'Luma & Meetup', hint: 'Prefer lu.ma and meetup.com community events, startup meetups and founder nights.' },
+  { id: 'ticketing', label: 'Eventbrite & ticketing', hint: 'Prefer Eventbrite and other ticketing pages for business, tech and startup events.' },
+  { id: 'ecosystem', label: 'Incubators & universities', hint: 'Prefer incubators, accelerators, universities, chambers of commerce, embassies and startup programmes.' },
+  { id: 'social', label: 'LinkedIn & organizers', hint: 'Prefer LinkedIn events, organizer websites, conference sites and local tech news.' },
+] as const;
+export type LaneId = (typeof LANES)[number]['id'];
+
+const LaneSchema = z.object({ events: z.array(Candidate.extend({ organizer: z.string(), imageUrl: z.string() })) });
+
+/** One lane: up to 5 events, flyers attached. Skips titles/URLs already found. */
+export async function discoverLane(b: Brain, input: DiscoverInput, lane: (typeof LANES)[number], exclude: string[]): Promise<Discovered[]> {
   if (b.vendor !== 'openai' || !config.OPENAI_API_KEY) return [];
   const tz = input.tz || 'Africa/Casablanca';
   const fmt = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { timeZone: tz, dateStyle: 'full' });
   const clues = [
-    `City: ${input.city}${input.lat !== undefined ? ` (near ${input.lat.toFixed(3)}, ${input.lon?.toFixed(3)})` : ''}`,
+    `City: ${input.city}`,
     `Window: ${fmt(input.from)} to ${fmt(input.to)} (${tz})`,
     input.fields.length ? `Fields of interest: ${input.fields.join(', ')}` : 'Any field (startups, tech, business, entrepreneurship)',
     input.keywords ? `Keywords: ${input.keywords}` : '',
+    `Where to look: ${lane.hint}`,
+    exclude.length ? `Already found (do not repeat): ${exclude.slice(0, 40).join(' | ')}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -235,19 +240,17 @@ export async function discoverEvents(b: Brain, input: DiscoverInput): Promise<Di
     const ai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
     const res = await ai.responses.parse({
       model: b.model,
-      instructions: DISCOVER_SYSTEM,
+      instructions: DISCOVER_SYSTEM.replace('Return up to 12', 'Return up to 5'),
       input: clues,
-      tools: [{ type: 'web_search', search_context_size: 'high', user_location: { type: 'approximate', city: input.city || undefined, timezone: tz } }],
+      tools: [{ type: 'web_search', search_context_size: 'medium', user_location: { type: 'approximate', city: input.city || undefined, timezone: tz } }],
       reasoning: { effort: 'low' },
-      max_output_tokens: 16000,
-      text: { format: zodTextFormat(DiscoverSchema, 'events') },
+      max_output_tokens: 8000,
+      text: { format: zodTextFormat(LaneSchema, 'events') },
     });
-    const raw = res.output_parsed?.events ?? [];
     const base: FindInput = { at: input.from, tz, city: input.city };
-    const list = raw
+    const list = (res.output_parsed?.events ?? [])
       .map((e) => ({ ...normalise(e, base), organizer: e.organizer.trim(), imageUrl: /^https:\/\//.test(e.imageUrl) ? e.imageUrl : '' }))
       .filter((e) => e.startsAt >= input.from - 12 * 3600_000 && e.startsAt <= input.to + 12 * 3600_000);
-    // Flyers: the page's own og:image is more reliable than a URL the model remembered.
     await Promise.all(
       list.map(async (e) => {
         if (!e.url) return;
@@ -255,14 +258,55 @@ export async function discoverEvents(b: Brain, input: DiscoverInput): Promise<Di
         if (img) e.imageUrl = img;
       }),
     );
-    const seen = new Set<string>();
-    return list.filter((e) => {
-      const k = (e.url || e.title).toLowerCase();
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
+    return list;
   } catch {
     return [];
   }
 }
+
+// ---------- Discover jobs: lanes in parallel, results pushed as each lane finishes ----------
+
+export type LaneState = { id: LaneId; label: string; status: 'searching' | 'done' | 'failed'; found: number };
+export type DiscoverJob = { id: string; userId: string; page: number; events: Discovered[]; lanes: LaneState[]; done: boolean; startedAt: number };
+
+const jobs = new Map<string, DiscoverJob>();
+const JOB_TTL_MS = 15 * 60_000;
+const keyOf = (e: { url: string; title: string }) => (e.url || e.title).toLowerCase().replace(/[?#].*$/, '').replace(/\/$/, '');
+
+export function startDiscover(b: Brain, userId: string, input: DiscoverInput, exclude: string[] = [], page = 1): DiscoverJob {
+  for (const [k, j] of jobs) if (Date.now() - j.startedAt > JOB_TTL_MS) jobs.delete(k);
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const job: DiscoverJob = { id, userId, page, events: [], lanes: LANES.map((l) => ({ id: l.id, label: l.label, status: 'searching', found: 0 })), done: false, startedAt: Date.now() };
+  jobs.set(id, job);
+  const seen = new Set(exclude.map((x) => x.toLowerCase()));
+  void Promise.all(
+    LANES.map(async (lane, i) => {
+      const found = await discoverLane(b, input, lane, exclude).catch(() => null);
+      const st = job.lanes[i]!;
+      if (!found) {
+        st.status = 'failed';
+        return;
+      }
+      for (const e of found) {
+        const k = keyOf(e);
+        const t = e.title.toLowerCase();
+        if (seen.has(k) || seen.has(t)) continue;
+        seen.add(k);
+        seen.add(t);
+        job.events.push(e);
+        st.found++;
+      }
+      job.events.sort((x, y) => x.startsAt - y.startsAt);
+      st.status = 'done';
+    }),
+  ).finally(() => {
+    job.done = true;
+  });
+  return job;
+}
+
+export const getDiscover = (id: string, userId: string) => {
+  const j = jobs.get(id);
+  return j && j.userId === userId ? j : null;
+};
+

@@ -4,7 +4,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { Answer, Brief, Channel, DiscoveredEvent, Conversation, Draft, EventCandidate, EventDetail, EventSummary, Prep, PromiseRow, Ranking } from './types';
+import type { Answer, Brief, Channel, DiscoverJob, Conversation, Draft, EventCandidate, EventDetail, EventSummary, Prep, PromiseRow, Ranking } from './types';
 
 const TOKEN_KEY = 'netbadge.token.v1';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
@@ -86,8 +86,10 @@ export const api = {
   deleteEvent: (id: string) => call<void>(`/v1/events/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   findEvent: (body: { at: number; tz?: string; calendar?: { title: string; startsAt: number; endsAt: number; location?: string }; url?: string; query?: string; city?: string }) =>
     call<{ candidates: EventCandidate[] }>('/v1/events/find', { method: 'POST', body: JSON.stringify(body) }),
-  discoverEvents: (body: { city: string; lat?: number; lon?: number; from: number; to: number; fields: string[]; keywords: string; tz?: string }) =>
-    call<{ events: DiscoveredEvent[] }>('/v1/events/discover', { method: 'POST', body: JSON.stringify(body) }),
+  /** Starts a progressive search; poll `discoverJob` for results as each search lane finishes. */
+  startDiscover: (body: { city: string; from: number; to: number; fields: string[]; keywords: string; tz?: string; page?: number; exclude?: string[] }) =>
+    call<{ job: string }>('/v1/events/discover', { method: 'POST', body: JSON.stringify(body) }),
+  discoverJob: (job: string) => call<DiscoverJob>(`/v1/events/discover/${encodeURIComponent(job)}`),
   rank: (id: string) => call<Ranking>(`/v1/events/${encodeURIComponent(id)}/rank`, { method: 'POST', body: '{}' }),
   prep: (id: string) => call<Prep>(`/v1/events/${encodeURIComponent(id)}/prep`, { method: 'POST', body: '{}' }),
   moveConversation: (id: string, eventId: string | null) => call<void>(`/v1/conversations/${encodeURIComponent(id)}/event`, { method: 'PUT', body: JSON.stringify({ eventId }) }),

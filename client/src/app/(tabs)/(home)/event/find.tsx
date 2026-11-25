@@ -11,26 +11,28 @@ import {
   Link2,
   LocateFixed,
   MapPin,
+  Plus,
+  Radar,
   Search,
   Shapes,
   Sparkles,
   Target,
   Type,
+  X,
 } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeInDown, LinearTransition, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { DateTimeSheet, nextEvening, rangeLabel, type Range } from '@/components/DateTimeSheet';
 import { GOAL_OPTIONS, INDUSTRY_OPTIONS, OptionList, TileGrid } from '@/components/Options';
-import { Skeleton } from '@/components/States';
 import { Button, Card, ListGroup, ListRow, T } from '@/components/ui';
 import { api, type NewEvent } from '@/data/api';
 import { calendarAllowed, calendarEntries, type CalEntry } from '@/data/calendar';
 import { timeRange } from '@/data/events';
 import { currentCity } from '@/data/location';
 import { useStore } from '@/data/store';
-import type { DiscoveredEvent, EventCandidate } from '@/data/types';
+import type { DiscoveredEvent, DiscoverLane, EventCandidate } from '@/data/types';
 import { color, font, icon, layout, radius, space } from '@/theme';
 import { haptic, isIOS } from '@/theme/platform';
 
@@ -49,7 +51,7 @@ type When = 'today' | 'week' | 'month';
  * When opened for a recording (eventId + at), every result fills that event instead of creating one.
  */
 export default function FindEvent() {
-  const { eventId, at: atParam } = useLocalSearchParams<{ eventId?: string; at?: string }>();
+  const { eventId, at: atParam, city: cityParam, auto } = useLocalSearchParams<{ eventId?: string; at?: string; city?: string; auto?: string }>();
   const matching = !!eventId;
   const [at] = useState(() => Number(atParam) || Date.now());
   const { refresh, showToast } = useStore();
@@ -103,7 +105,7 @@ export default function FindEvent() {
 
       <View style={{ height: space.lg }} />
       {tab === 'discover' ? (
-        <Discover matching={matching} at={at} saving={saving} onPick={(e, k) => void save(k, fromCandidate(e, 'web'))} />
+        <Discover matching={matching} at={at} initialCity={cityParam ?? ''} autoStart={auto === '1' && !!cityParam} saving={saving} onPick={(e, k) => void save(k, fromCandidate(e, 'web'))} />
       ) : tab === 'calendar' ? (
         <FromCalendar matching={matching} at={at} saving={saving} onPick={(c, k, calId) => void save(k, fromCandidate(c, c.brief.sources.length ? 'web' : 'calendar', calId))} />
       ) : (
@@ -115,17 +117,24 @@ export default function FindEvent() {
 
 // ---------------------------------------------------------------- Discover
 
-function Discover({ matching, at, saving, onPick }: { matching: boolean; at: number; saving: string | null; onPick: (e: DiscoveredEvent, key: string) => void }) {
+function Discover({ matching, at, initialCity, autoStart, saving, onPick }: { matching: boolean; at: number; initialCity: string; autoStart: boolean; saving: string | null; onPick: (e: DiscoveredEvent, key: string) => void }) {
   const { showToast } = useStore();
-  const [city, setCity] = useState('');
+  const [city, setCity] = useState(initialCity);
   const [located, setLocated] = useState(false);
   const [locating, setLocating] = useState(false);
   const [when, setWhen] = useState<When>('week');
   const [fields, setFields] = useState<string[]>([]);
   const [keywords, setKeywords] = useState('');
   const [showFields, setShowFields] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [results, setResults] = useState<DiscoveredEvent[] | null>(null);
+  // Progressive search: results stream in lane by lane; "Show more" runs another page.
+  const [searching, setSearching] = useState(false);
+  const [events, setEvents] = useState<DiscoveredEvent[]>([]);
+  const [lanes, setLanes] = useState<DiscoverLane[]>([]);
+  const [done, setDone] = useState(false);
+  const [page, setPage] = useState(1);
+  const run = useRef(0);
+
+  useEffect(() => () => void (run.current += 1), []);
 
   const locate = async () => {
     haptic.tap();
@@ -145,20 +154,102 @@ function Discover({ matching, at, saving, onPick }: { matching: boolean; at: num
     return { from, to: from + (when === 'today' ? 1 : when === 'week' ? 7 : 31) * DAY };
   };
 
-  const search = async () => {
+  const search = async (nextPage: number, keep: DiscoveredEvent[]) => {
     haptic.tap();
-    setBusy(true);
-    setResults(null);
+    const my = ++run.current;
+    setSearching(true);
+    setDone(false);
+    setPage(nextPage);
+    setEvents(keep);
+    setLanes([]);
     try {
-      const r = await api.discoverEvents({ city: city.trim(), ...windowFor(), fields, keywords: keywords.trim(), tz: TZ });
-      setResults(r.events);
-      if (r.events.length) haptic.success();
+      const exclude = keep.flatMap((e) => [e.title, e.url].filter(Boolean));
+      const { job } = await api.startDiscover({ city: city.trim(), ...windowFor(), fields, keywords: keywords.trim(), tz: TZ, page: nextPage, exclude });
+      let shown = keep.length;
+      while (run.current === my) {
+        await new Promise((r) => setTimeout(r, 1200));
+        if (run.current !== my) return;
+        const j = await api.discoverJob(job).catch(() => null);
+        if (!j) continue;
+        if (j.events.length + keep.length > shown) {
+          shown = j.events.length + keep.length;
+          haptic.tap();
+        }
+        setEvents([...keep, ...j.events]);
+        setLanes(j.lanes);
+        if (j.done) {
+          setDone(true);
+          if (j.events.length) haptic.success();
+          return;
+        }
+      }
     } catch {
-      showToast({ message: 'Could not search right now. Check your connection.' });
-    } finally {
-      setBusy(false);
+      if (run.current === my) {
+        showToast({ message: 'Could not search right now. Check your connection.' });
+        setSearching(false);
+      }
     }
   };
+
+  const edit = () => {
+    run.current += 1;
+    setSearching(false);
+  };
+
+  useEffect(() => {
+    if (autoStart) void Promise.resolve().then(() => search(1, []));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (searching) {
+    const summary = [city.trim(), matching ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : when === 'today' ? 'Today' : when === 'week' ? 'This week' : 'This month', fields.join(', '), keywords.trim()]
+      .filter(Boolean)
+      .join(' · ');
+    return (
+      <>
+        <View style={[s.box, s.summaryRow]}>
+          <Search size={16} strokeWidth={1.75} color={color.secondary} />
+          <T variant="meta" numberOfLines={1} style={{ flex: 1 }}>
+            {summary}
+          </T>
+          <Pressable onPress={edit} hitSlop={10} accessibilityRole="button" accessibilityLabel="Edit the search">
+            <T variant="label" color={color.accent}>
+              Edit
+            </T>
+          </Pressable>
+        </View>
+
+        {!done ? <Searching city={city.trim()} lanes={lanes} found={events.length} compact={events.length > 0} /> : null}
+
+        {done && events.length === 0 ? (
+          <Card style={{ gap: space.xs, marginTop: space.lg }}>
+            <T variant="heading">No events found</T>
+            <T variant="meta">Try a wider time window, fewer fields or another keyword. You can also add it yourself.</T>
+          </Card>
+        ) : null}
+
+        {events.length ? (
+          <T variant="meta" style={s.groupHeader}>
+            {done ? `${events.length} event${events.length > 1 ? 's' : ''} found` : `${events.length} found so far`}
+          </T>
+        ) : null}
+        {events.map((e, i) => (
+          <Animated.View key={`${e.url || e.title}-${i}`} entering={FadeInDown.duration(320)} layout={LinearTransition.duration(220)}>
+            <EventResult e={e} matching={matching} saving={saving === `d${i}`} disabled={saving !== null} onPick={() => onPick(e, `d${i}`)} />
+          </Animated.View>
+        ))}
+
+        {done && events.length > 0 && page < 5 ? (
+          <Button kind="secondary" label="Show more events" icon={<Plus size={16} strokeWidth={1.75} color={color.ink} />} onPress={() => void search(page + 1, events)} style={{ marginBottom: space.xl }} />
+        ) : null}
+        {done && events.length > 0 && page >= 5 ? (
+          <T variant="caption" style={{ textAlign: 'center', marginBottom: space.xl }}>
+            That is everything NetBadge could find.
+          </T>
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <>
@@ -236,50 +327,75 @@ function Discover({ matching, at, saving, onPick }: { matching: boolean; at: num
 
 
       <Button
-        label={busy ? 'Searching the web…' : 'Find events'}
+        label="Find events"
         icon={<Sparkles size={16} strokeWidth={1.75} color={color.onAccent} />}
-        loading={busy}
         disabled={!city.trim()}
-        onPress={() => void search()}
+        onPress={() => void search(1, [])}
         style={{ marginTop: space.lg, marginBottom: space.xl }}
       />
-
-      {busy ? (
-        <View style={{ gap: space.lg }}>
-          <T variant="caption" style={{ textAlign: 'center' }}>
-            Searching Luma, Eventbrite, Meetup, LinkedIn and organizer sites in {city}…
-          </T>
-          {[0, 1].map((i) => (
-            <View key={i} style={s.result}>
-              <Skeleton style={{ height: 170, borderRadius: 0 }} />
-              <View style={{ padding: space.lg, gap: space.sm }}>
-                <Skeleton style={{ height: 20, width: '70%' }} />
-                <Skeleton style={{ height: 14, width: '45%' }} />
-              </View>
-            </View>
-          ))}
-        </View>
-      ) : null}
-
-      {results && results.length === 0 ? (
-        <Card style={{ gap: space.xs }}>
-          <T variant="heading">No events found</T>
-          <T variant="meta">Try a wider time window, fewer fields, or another keyword. You can also add it yourself.</T>
-        </Card>
-      ) : null}
-
-      {results?.length ? (
-        <T variant="meta" style={s.groupHeader}>
-          {results.length} event{results.length > 1 ? 's' : ''} found
-        </T>
-      ) : null}
-      {results?.map((e, i) => (
-        <Animated.View key={`${e.url}-${i}`} entering={FadeInDown.delay(i * 60).duration(240)}>
-          <EventResult e={e} matching={matching} saving={saving === `d${i}`} disabled={saving !== null} onPick={() => onPick(e, `d${i}`)} />
-        </Animated.View>
-      ))}
     </>
   );
+}
+
+const TIPS = ['Checking Luma and Meetup…', 'Reading Eventbrite listings…', 'Looking at incubators and universities…', 'Scanning LinkedIn events…', 'Fetching flyers…', 'Checking the dates…'];
+
+/** Waiting state: radar pulse, rotating tips, one row per search lane. Shrinks once results arrive. */
+function Searching({ city, lanes, found, compact }: { city: string; lanes: DiscoverLane[]; found: number; compact: boolean }) {
+  const [tip, setTip] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTip((x) => (x + 1) % TIPS.length), 2400);
+    return () => clearInterval(t);
+  }, []);
+  const doneCount = lanes.filter((l) => l.status !== 'searching').length;
+  return (
+    <Animated.View entering={FadeIn} style={[s.searching, compact && s.searchingCompact]} accessibilityLiveRegion="polite">
+      {!compact ? (
+        <View style={s.radarWrap}>
+          <Pulse delay={0} />
+          <Pulse delay={700} />
+          <Pulse delay={1400} />
+          <View style={s.radarCore}>
+            <Radar size={26} strokeWidth={1.75} color={color.onAccent} />
+          </View>
+        </View>
+      ) : null}
+      <View style={{ alignItems: compact ? 'flex-start' : 'center', gap: 4, alignSelf: 'stretch' }}>
+        <T variant={compact ? 'label' : 'heading'}>{found ? `Still searching ${city}…` : `Searching ${city}`}</T>
+        <Animated.View key={tip} entering={FadeIn.duration(300)}>
+          <T variant="meta">{TIPS[tip]}</T>
+        </Animated.View>
+      </View>
+      <View style={s.track}>
+        <Animated.View style={[s.fill, { width: `${Math.max(8, (doneCount / Math.max(1, lanes.length || 4)) * 100)}%` }]} />
+      </View>
+      <View style={s.lanes}>
+        {(lanes.length ? lanes : TIPS.slice(0, 4).map((_, i) => ({ id: String(i), label: ['Luma & Meetup', 'Eventbrite & ticketing', 'Incubators & universities', 'LinkedIn & organizers'][i]!, status: 'searching' as const, found: 0 }))).map((l) => (
+          <View key={l.id} style={s.lane}>
+            {l.status === 'searching' ? (
+              <ActivityIndicator size="small" color={color.accent} />
+            ) : l.status === 'done' ? (
+              <Check size={16} strokeWidth={2.25} color={color.accent} />
+            ) : (
+              <X size={16} strokeWidth={2} color={color.secondary} />
+            )}
+            <T variant="meta" style={{ flex: 1 }} color={l.status === 'searching' ? color.ink : color.secondary}>
+              {l.label}
+            </T>
+            <T variant="caption">{l.status === 'searching' ? '' : l.status === 'failed' ? 'unavailable' : `${l.found} found`}</T>
+          </View>
+        ))}
+      </View>
+    </Animated.View>
+  );
+}
+
+function Pulse({ delay }: { delay: number }) {
+  const v = useSharedValue(0);
+  useEffect(() => {
+    v.value = withDelay(delay, withRepeat(withTiming(1, { duration: 2100, easing: Easing.out(Easing.quad) }), -1, false));
+  }, [v, delay]);
+  const st = useAnimatedStyle(() => ({ transform: [{ scale: 0.4 + v.value * 1.3 }], opacity: 0.45 * (1 - v.value) }));
+  return <Animated.View style={[s.pulse, st]} />;
 }
 
 function EventResult({ e, matching, saving, disabled, onPick }: { e: DiscoveredEvent; matching: boolean; saving: boolean; disabled: boolean; onPick: () => void }) {
@@ -548,5 +664,15 @@ const s = StyleSheet.create({
   radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: color.border, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   radioOn: { backgroundColor: color.accent, borderColor: color.accent },
   busy: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginBottom: space.lg },
+  summaryRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, minHeight: 48 },
+  searching: { alignItems: 'center', gap: space.lg, paddingVertical: space.xl, paddingHorizontal: space.lg, marginTop: space.lg, backgroundColor: color.surface, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle },
+  searchingCompact: { alignItems: 'stretch', paddingVertical: space.lg, gap: space.md },
+  radarWrap: { width: 150, height: 150, alignItems: 'center', justifyContent: 'center' },
+  pulse: { position: 'absolute', width: 150, height: 150, borderRadius: 75, borderWidth: 2, borderColor: color.accent },
+  radarCore: { width: 58, height: 58, borderRadius: 29, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
+  track: { alignSelf: 'stretch', height: 4, borderRadius: 2, backgroundColor: color.borderSubtle, overflow: 'hidden' },
+  fill: { height: 4, backgroundColor: color.accent },
+  lanes: { alignSelf: 'stretch', gap: space.sm },
+  lane: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 24 },
   goalHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: space.xs, marginBottom: space.sm },
 });
