@@ -12,7 +12,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Snackbar } from '@/components/Snackbar';
 import { ErrorState } from '@/components/States';
 import { ProfileProvider, useProfile } from '@/data/profile';
-import { StoreProvider } from '@/data/store';
+import { BadgeProvider } from '@/badge/BadgeProvider';
+import { StoreProvider, useStore } from '@/data/store';
 import { color } from '@/theme';
 
 SplashScreen.preventAutoHideAsync();
@@ -31,14 +32,21 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <ProfileProvider>
           <StoreProvider>
-            <StatusBar style="dark" />
-            <RootStack />
-            <Snackbar />
+            <BadgeWithStore>
+              <StatusBar style="dark" />
+              <RootStack />
+              <Snackbar />
+            </BadgeWithStore>
           </StoreProvider>
         </ProfileProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
+}
+
+function BadgeWithStore({ children }: { children: React.ReactNode }) {
+  const { kickUploads } = useStore();
+  return <BadgeProvider onQueued={kickUploads}>{children}</BadgeProvider>;
 }
 
 function RootStack() {

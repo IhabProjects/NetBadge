@@ -55,8 +55,8 @@
     "lint": "eslint src",
     "tokens": "cp ../design/tokens.json src/theme/tokens.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/data/*.test.ts",
-    "check": "tsc --noEmit && eslint src && node --test src/data/*.test.ts"
+    "test": "node --test src/data/*.test.ts src/badge/*.test.ts",
+    "check": "tsc --noEmit && eslint src && node --test src/data/*.test.ts src/badge/*.test.ts"
   },
   "private": true
 }

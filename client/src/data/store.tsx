@@ -1,13 +1,15 @@
 import NetInfo from '@react-native-community/netinfo';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-import { repo } from './repo';
-import type { Conversation, TransferState } from './types';
+import { api, apiConfigured } from './api';
+import type { Conversation } from './types';
+import { flushUploads, pollProcessing, subscribeUploads, type Processing, type Upload } from './uploads';
 
 export type Toast = { id: number; message: string; action?: { label: string; onPress: () => void } };
-export type LoadStatus = 'loading' | 'ready' | 'error';
+export type LoadStatus = 'loading' | 'ready' | 'error' | 'unconfigured';
 
 const UNDO_MS = 5000;
+const POLL_MS = 4000;
 
 type Store = {
   status: LoadStatus;
@@ -16,16 +18,14 @@ type Store = {
   get: (id: string) => Conversation | undefined;
   load: () => Promise<void>;
   refresh: () => Promise<void>;
-  /** FR19: hidden now, committed to the repo after the undo window. Restored with a message if it fails. */
+  /** FR19: hidden now, deleted on the server after the undo window. Restored with a message if it fails. */
   remove: (id: string) => void;
-  finishRecording: (startedAt: number, durationSec: number) => Promise<string>;
-  transfer: TransferState;
-  /** Real network state AND the demo switch. */
+  /** FR11: recordings waiting on the phone for internet, and recordings the server is still checking. */
+  queued: Upload[];
+  processing: Processing[];
+  /** Try uploading now (after a transfer or a phone recording). */
+  kickUploads: () => void;
   online: boolean;
-  demoOnline: boolean;
-  setDemoOnline: (v: boolean) => void;
-  startTransfer: () => void;
-  pendingOnBadge: number;
   toast: Toast | null;
   showToast: (t: Omit<Toast, 'id'>) => void;
   dismissToast: () => void;
@@ -34,26 +34,29 @@ type Store = {
 const Ctx = createContext<Store | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<LoadStatus>('loading');
+  const [status, setStatus] = useState<LoadStatus>(apiConfigured ? 'loading' : 'unconfigured');
   const [all, setAll] = useState<Conversation[]>([]);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
-  const [transfer, setTransfer] = useState<TransferState>({ status: 'idle' });
-  const [netOnline, setNetOnline] = useState(true);
-  const [demoOnline, setDemoOnlineState] = useState(true);
-  const [pendingOnBadge, setPending] = useState(2);
+  const [online, setOnline] = useState(true);
+  const [queued, setQueued] = useState<Upload[]>([]);
+  const [processing, setProcessing] = useState<Processing[]>([]);
   const [toast, setToast] = useState<Toast | null>(null);
-  const demoCount = useRef(0);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const online = netOnline && demoOnline;
 
-  useEffect(() => NetInfo.addEventListener((s) => setNetOnline(s.isConnected !== false)), []);
+  useEffect(() => NetInfo.addEventListener((s) => setOnline(s.isConnected !== false && s.isInternetReachable !== false)), []);
+  useEffect(
+    () =>
+      subscribeUploads((s) => {
+        setQueued(s.queue);
+        setProcessing(s.processing);
+      }),
+    [],
+  );
 
-  const fetchList = useCallback(async () => {
-    const list = await repo.listConversations();
-    setAll(list);
-  }, []);
+  const fetchList = useCallback(async () => setAll(await api.listConversations()), []);
 
   const load = useCallback(async () => {
+    if (!apiConfigured) return;
     setStatus('loading');
     try {
       await fetchList();
@@ -63,10 +66,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [fetchList]);
 
-  // Initial load. State is only set from the async callback (status starts as 'loading').
   useEffect(() => {
+    if (!apiConfigured) return;
     let alive = true;
-    repo
+    api
       .listConversations()
       .then((list) => {
         if (!alive) return;
@@ -99,6 +102,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [fetchList, showToast]);
 
+  // Upload worker: whenever online and something is queued.
+  const kickUploads = useCallback(() => {
+    if (!apiConfigured) return;
+    flushUploads()
+      .then((n) => {
+        if (n > 0) return pollProcessing();
+      })
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    if (online && queued.length) kickUploads();
+  }, [online, queued.length, kickUploads]);
+
+  // Poll the server while it is checking consent / summarising.
+  useEffect(() => {
+    if (!processing.length) return;
+    const t = setInterval(() => {
+      pollProcessing()
+        .then((changed) => {
+          if (changed) return fetchList();
+        })
+        .catch(() => undefined);
+    }, POLL_MS);
+    return () => clearInterval(t);
+  }, [processing.length, fetchList]);
+
   const conversations = useMemo(() => all.filter((c) => !hidden.has(c.id)), [all, hidden]);
   const get = useCallback((id: string) => conversations.find((c) => c.id === id), [conversations]);
 
@@ -114,7 +143,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setHidden((h) => new Set(h).add(id));
       const commit = setTimeout(async () => {
         try {
-          await repo.deleteConversation(id);
+          await api.deleteConversation(id);
           setAll((cs) => cs.filter((c) => c.id !== id));
           unhide(id);
         } catch {
@@ -136,54 +165,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [showToast],
   );
 
-  const finishRecording = useCallback(async (startedAt: number, durationSec: number) => {
-    const c = await repo.simulateRecording(demoCount.current++, startedAt, durationSec);
-    setAll((cs) => [c, ...cs].sort((a, b) => b.startedAt - a.startedAt));
-    return c.id;
-  }, []);
-
-  const startTransfer = useCallback(() => {
-    const total = pendingOnBadge;
-    if (total === 0) return;
-    let done = 0;
-    setTransfer({ status: 'transferring', done, total });
-    const tick = setInterval(() => {
-      done += 1;
-      if (done >= total) {
-        clearInterval(tick);
-        setPending(0);
-        setTransfer(online ? { status: 'idle' } : { status: 'queued', count: total });
-      } else {
-        setTransfer({ status: 'transferring', done, total });
-      }
-    }, 900);
-  }, [pendingOnBadge, online]);
-
-  const setDemoOnline = useCallback((v: boolean) => {
-    setDemoOnlineState(v);
-    if (v) setTransfer((t) => (t.status === 'queued' ? { status: 'idle' } : t));
-  }, []);
-
   const value = useMemo(
-    () => ({
-      status,
-      conversations,
-      get,
-      load,
-      refresh,
-      remove,
-      finishRecording,
-      transfer,
-      online,
-      demoOnline,
-      setDemoOnline,
-      startTransfer,
-      pendingOnBadge,
-      toast,
-      showToast,
-      dismissToast,
-    }),
-    [status, conversations, get, load, refresh, remove, finishRecording, transfer, online, demoOnline, setDemoOnline, startTransfer, pendingOnBadge, toast, showToast, dismissToast],
+    () => ({ status, conversations, get, load, refresh, remove, queued, processing, kickUploads, online, toast, showToast, dismissToast }),
+    [status, conversations, get, load, refresh, remove, queued, processing, kickUploads, online, toast, showToast, dismissToast],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

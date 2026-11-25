@@ -1,91 +1,123 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { CircleDot, Info } from 'lucide-react-native';
-import { ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { BatteryMedium, Bluetooth, Clock, Info, Mic, Unlink } from 'lucide-react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { BadgeArt } from '@/components/BadgeArt';
 import { Button, ListGroup, ListRow, T } from '@/components/ui';
+import { useBadge, type Conn } from '@/badge/BadgeProvider';
 import { useStore } from '@/data/store';
 import { color, font, layout, radius, space } from '@/theme';
 import { haptic } from '@/theme/platform';
 
-/** Badge: pairing (FR10), transfer + resume + offline queue (FR11). */
+const CONN_LABEL: Record<Conn, string> = {
+  unsupported: 'Bluetooth needs the NetBadge app build',
+  bluetooth_off: 'Bluetooth is off',
+  disconnected: 'Not connected',
+  connecting: 'Connecting…',
+  connected: 'NBeta · Connected',
+};
+
+const mb = (b: number) => `${(b / 1024 / 1024).toFixed(1)} MB`;
+
+/** Badge: pairing (FR10), transfer with resume (FR11), delete-after-confirm (FR12), offline queue. */
 export default function Badge() {
-  const { transfer, startTransfer, pendingOnBadge, online, demoOnline, setDemoOnline } = useStore();
-  const busy = transfer.status === 'transferring';
-  const queued = transfer.status === 'queued' ? transfer.count : 0;
+  const { conn, paired, status, transfer, error, connect, disconnect, transferAll } = useBadge();
+  const { queued, processing, online } = useStore();
+  const connected = conn === 'connected';
+  const onBadge = status?.files ?? 0;
+  const busy = !!transfer;
+
+  const primary = () => {
+    haptic.tap();
+    if (connected) void transferAll();
+    else void connect();
+  };
+
+  const primaryLabel = busy
+    ? `Transferring ${transfer.file} of ${transfer.files}…`
+    : !connected
+      ? conn === 'connecting'
+        ? 'Connecting…'
+        : paired
+          ? 'Connect badge'
+          : 'Pair badge'
+      : status?.recording
+        ? 'Badge is recording'
+        : onBadge
+          ? `Transfer ${onBadge} recording${onBadge > 1 ? 's' : ''}`
+          : 'Everything transferred';
+
+  const caption = error
+    ? error
+    : conn === 'unsupported'
+      ? 'Install the NetBadge development build to pair the badge. You can still record with the phone.'
+      : conn === 'bluetooth_off'
+        ? 'Turn on Bluetooth, then pair.'
+        : !connected
+          ? paired
+            ? 'Keep the badge close to the phone.'
+            : 'First time: hold the badge button for 5 seconds until the light blinks, then pair.'
+          : queued.length && !online
+            ? `${queued.length} recording${queued.length > 1 ? 's' : ''} saved on the phone. They upload when you are back online.`
+            : 'The badge deletes a file only after the phone confirms it arrived intact.';
 
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={s.content}>
       <View style={s.hero}>
-        <BadgeArt width={168} />
-        <View style={s.status}>
-          <View style={s.statusDot} />
-          <T variant="label">NBeta · Connected</T>
+        <BadgeArt width={168} recording={!!status?.recording} />
+        <View style={s.status} accessibilityLiveRegion="polite">
+          <View style={[s.statusDot, !connected && { backgroundColor: color.slate }]} />
+          <T variant="label">{CONN_LABEL[conn]}</T>
         </View>
 
         <View style={s.stats}>
-          <Stat value={busy ? `${transfer.done}/${transfer.total}` : String(pendingOnBadge)} label="On badge" />
+          <Stat value={connected ? String(onBadge) : '–'} label="On badge" />
           <View style={s.statSep} />
-          <Stat value={String(queued)} label="Queued" />
+          <Stat value={String(queued.length)} label="On phone" />
           <View style={s.statSep} />
-          <Stat value={online ? 'Online' : 'Offline'} label="Phone" />
+          <Stat value={String(processing.length)} label="Checking" />
         </View>
 
         {busy ? (
-          <View style={s.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: transfer.total, now: transfer.done }}>
-            <View style={[s.fill, { width: `${Math.max(6, (transfer.done / transfer.total) * 100)}%` }]} />
+          <View style={{ alignSelf: 'stretch', gap: space.xs }}>
+            <View style={s.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: transfer.total, now: transfer.bytes }}>
+              <View style={[s.fill, { width: `${Math.max(4, (transfer.bytes / Math.max(1, transfer.total)) * 100)}%` }]} />
+            </View>
+            <T variant="caption" style={{ textAlign: 'center' }}>
+              {mb(transfer.bytes)} of {mb(transfer.total)}
+            </T>
           </View>
         ) : null}
 
         <Button
-          label={busy ? 'Transferring…' : pendingOnBadge ? `Transfer ${pendingOnBadge} recording${pendingOnBadge > 1 ? 's' : ''}` : 'Everything transferred'}
-          onPress={startTransfer}
-          loading={busy}
-          disabled={pendingOnBadge === 0}
+          label={primaryLabel}
+          onPress={primary}
+          loading={busy || conn === 'connecting'}
+          disabled={conn === 'unsupported' || (connected && (onBadge === 0 || !!status?.recording))}
           style={{ alignSelf: 'stretch' }}
         />
-        <T variant="caption" style={{ textAlign: 'center' }}>
-          {queued
-            ? 'Queued recordings upload when the phone is back online.'
-            : 'The badge deletes a file only after the phone confirms it arrived intact.'}
+        <T variant="caption" style={{ textAlign: 'center' }} accessibilityLiveRegion="polite">
+          {caption}
         </T>
       </View>
 
-      <ListGroup header="Learn">
-        <ListRow
-          icon={<Info size={20} strokeWidth={1.75} color={color.ink} />}
-          title="How consent works"
-          chevron
-          onPress={() => router.push('/badge/how-it-works')}
-        />
+      {connected && status ? (
+        <ListGroup header="Badge">
+          <ListRow icon={<BatteryMedium size={20} strokeWidth={1.75} color={color.ink} />} title="Battery" value={status.battery === null ? 'On USB' : `${status.battery}%`} />
+          <ListRow icon={<Clock size={20} strokeWidth={1.75} color={color.ink} />} title="Clock" value={status.clockSet ? 'Set by phone' : 'Not set'} />
+          {!status.sdOk ? <ListRow icon={<Info size={20} strokeWidth={1.75} color={color.ink} />} title="No memory card" subtitle="Insert the microSD card to record" /> : null}
+          <ListRow icon={<Bluetooth size={20} strokeWidth={1.75} color={color.ink} />} title="Firmware" value={status.firmware} />
+          <ListRow icon={<Unlink size={20} strokeWidth={1.75} color={color.ink} />} title="Disconnect" onPress={() => void disconnect()} />
+        </ListGroup>
+      ) : null}
+
+      <ListGroup header="Record" footer="No badge with you? The phone plays the same announcement and uses the same consent check.">
+        <ListRow icon={<Mic size={20} strokeWidth={1.75} color={color.ink} />} title="Record with the phone" chevron onPress={() => router.push('/record')} />
       </ListGroup>
 
-      <ListGroup header="Demo" footer="Prototype controls. Removed when the real badge is connected.">
-        <ListRow
-          title="Phone online"
-          right={
-            <Switch
-              value={demoOnline}
-              onValueChange={(v) => {
-                haptic.tap();
-                setDemoOnline(v);
-              }}
-              trackColor={{ true: color.accent, false: color.borderSubtle }}
-              thumbColor={color.surface}
-              ios_backgroundColor={color.borderSubtle}
-              // react-native-web defaults the active thumb to teal-green: forbidden (green = agreed only)
-              {...({ activeThumbColor: color.surface, activeTrackColor: color.accent } as object)}
-              accessibilityLabel="Phone online"
-            />
-          }
-        />
-        <ListRow
-          icon={<CircleDot size={20} strokeWidth={1.75} color={color.ink} />}
-          title="Simulate a badge recording"
-          chevron
-          onPress={() => router.push('/record')}
-        />
+      <ListGroup header="Learn">
+        <ListRow icon={<Info size={20} strokeWidth={1.75} color={color.ink} />} title="How consent works" chevron onPress={() => router.push('/badge/how-it-works')} />
       </ListGroup>
 
       <T variant="caption" style={{ textAlign: 'center' }}>

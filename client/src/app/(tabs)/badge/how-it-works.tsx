@@ -1,7 +1,7 @@
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { Card, T } from '@/components/ui';
-import { ANNOUNCEMENT } from '@/data/mock';
+import { ANNOUNCEMENT } from '@/data/announcement';
 import { color, layout, radius, space } from '@/theme';
 
 const STEPS: { title: string; body: string }[] = [

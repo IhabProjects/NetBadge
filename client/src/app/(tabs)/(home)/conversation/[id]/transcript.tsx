@@ -7,6 +7,7 @@ import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { T, Tag } from '@/components/ui';
 import { isShownAsAgreed } from '@/data/consent';
 import { LOW_CONFIDENCE, offset } from '@/data/format';
+import { Rate } from '@/components/Rate';
 import { useStore } from '@/data/store';
 import type { Segment } from '@/data/types';
 import { color, layout, radius, space } from '@/theme';
@@ -89,6 +90,11 @@ export default function Transcript() {
           </T>
         }
         renderItem={({ item, index }) => <Row seg={item} highlighted={index === active} />}
+        ListFooterComponent={
+          <View style={{ marginTop: space.xl }}>
+            <Rate conversationId={c.id} target="transcript" />
+          </View>
+        }
       />
     </>
   );

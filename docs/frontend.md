@@ -6,7 +6,7 @@ Run: `cd client && npm start` (Expo Go) · `npm test` · `npm run typecheck` · 
 ## Routes
 | Route | File | FR |
 |---|---|---|
-| /onboarding (?edit=1, ?step=N, ?demo=1 dev) | app/onboarding.tsx | profile |
+| /onboarding (?edit=1, ?step=N) | app/onboarding.tsx | profile |
 | / Conversations (tab) | app/(tabs)/(home)/index.tsx | FR9, FR18, FR19 |
 | /conversation/[id] | app/(tabs)/(home)/conversation/[id]/index.tsx | FR15-17, FR19 |
 | /conversation/[id]/transcript?t= | .../transcript.tsx | FR13-14 |
@@ -17,9 +17,9 @@ Run: `cd client && npm start` (Expo Go) · `npm test` · `npm run typecheck` · 
 Root guard: Stack.Protected on profile.onboarded (app/_layout.tsx).
 
 ## State (to replace with API)
-- src/data/store.tsx: conversations, remove (soft delete + 5 s undo, then commit), finishRecording (demo), transfer/queue (demo), toast.
+- src/data/store.tsx: conversations, remove (soft delete + 5 s undo, then commit), upload worker, processing poll, toast.
 - src/data/profile.tsx: profile in AsyncStorage key `netbadge.profile.v1`.
-- src/data/mock.ts: seed data + demo outcomes cycling SRD cases 1-3 (agreed / declined / unclear).
+- src/data/announcement.ts: FR3 text. assets/audio/announce.m4a + deleted.m4a: same prompts as the badge.
 - src/data/consent.ts: FR7 display guard. Keep it even when the server decides.
 
 ## Data contract the backend must serve (src/data/types.ts)
@@ -49,9 +49,9 @@ Tag vocabulary = INDUSTRIES / GOALS / TOPICS in src/data/profile.tsx (server sho
 - Both feed one pipeline: upload -> 30 s diarised consent check (FR6-7) -> declined/unclear: delete audio+transcript, keep time+reason (FR8-9) -> agreed: full transcript w/ confidence (FR13) -> summary w/ timestamps, grounded (FR15-17) -> delete audio (FR20).
 
 ## States and quality (done)
-- Data boundary: src/data/repo.ts `Repo` interface. `httpRepo` (src/data/api.ts) when EXPO_PUBLIC_API_URL is set, else `mockRepo`. Screens never fetch directly. Server: docs/backend.md.
+- Data: src/data/api.ts (server, EXPO_PUBLIC_API_URL required) · src/data/uploads.ts (persistent upload queue + processing poll) · src/badge/ (BLE link, protocol, BadgeProvider: pair, resumable transfer, CRC ack). No mock data. Server: docs/backend.md.
 - Store status: loading (ListSkeleton) / ready / error (ErrorState + retry). Refresh failure -> toast. Delete failure after undo window -> restored + toast.
-- Offline: NetInfo AND demo switch -> OfflineBanner on home; transfers queue (FR11).
+- Offline: NetInfo -> OfflineBanner on home; recordings wait in the upload queue (FR11).
 - Empty states (components/States.tsx EmptyState): home (none, no search results), detail/transcript missing, 404 (+not-found.tsx), You (unset focus -> "Add").
 - Crash screen: ErrorBoundary export in app/_layout.tsx (plain language + retry).
 - A11y: labels/roles/hints, live regions for toasts/banners, maxFontSizeMultiplier 1.3 on display/title (1.8 body), 44 px+ targets, reduced motion.
@@ -64,4 +64,4 @@ Tag vocabulary = INDUSTRIES / GOALS / TOPICS in src/data/profile.tsx (server sho
 - color.agreed only in record.tsx (LED dot) and BadgeArt recording=true. No red anywhere; destructive = Ink.
 
 ## Known gaps
-- LinkedIn PDF stored, not parsed. Transfer/queue/refresh are simulated. Android not run on device. Onboarding modal logs a harmless "first screen in stack" warning when deep-linked cold.
+- LinkedIn PDF picked on the phone; server parser exists (POST /v1/profile/linkedin-pdf) but onboarding does not upload it yet. BLE and phone recording not yet run on a device. Android not run on device. Onboarding modal logs a harmless "first screen in stack" warning when deep-linked cold.

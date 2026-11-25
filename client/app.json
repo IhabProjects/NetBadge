@@ -15,7 +15,13 @@
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "ios": {
       "supportsTablet": false
@@ -35,8 +41,22 @@
           "imageWidth": 120
         }
       ],
-      "react-native-ble-plx",
-      "expo-audio"
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": [
+            "central"
+          ],
+          "bluetoothAlwaysPermission": "NetBadge uses Bluetooth to pair with your NBeta badge and copy its recordings."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "NetBadge records conversations with the phone microphone when you do not have the badge. Everyone hears the announcement first."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": false,

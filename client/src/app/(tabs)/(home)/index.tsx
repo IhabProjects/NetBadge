@@ -90,6 +90,9 @@ export default function Conversations() {
         <OfflineBanner visible={!online}>You are offline. New recordings wait on the phone and upload later.</OfflineBanner>
 
         {status === 'loading' && conversations.length === 0 ? <ListSkeleton /> : null}
+        {status === 'unconfigured' ? (
+          <ErrorState title="Server not set" body="Set EXPO_PUBLIC_API_URL in client/.env to the NetBadge server address, then restart the app." onRetry={load} />
+        ) : null}
         {status === 'error' && conversations.length === 0 ? (
           <ErrorState body="We could not load your conversations. They are safe; check your connection." onRetry={load} />
         ) : null}

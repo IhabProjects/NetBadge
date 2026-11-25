@@ -122,6 +122,14 @@ describe('upload integrity (FR11, NFR7, NFR8)', () => {
     expect(await prisma.recording.count({ where: { userId: u.userId } })).toBe(0);
   });
 
+  it('accepts metadata as query parameters', async () => {
+    const u = await register();
+    const body = multipart({}, audio);
+    const res = await app.inject({ method: 'POST', url: `/v1/recordings?clientUploadId=query-meta-0001&startedAt=${Date.now()}&source=phone&crc32=${crcHex(audio)}`, headers: { ...as(u.token), ...body.headers }, payload: body.payload });
+    expect(res.statusCode).toBe(202);
+    await waitDone(u.token, res.json().id);
+  });
+
   it('requires source', async () => {
     const u = await register();
     const body = multipart({ clientUploadId: 'no-source-0001', startedAt: String(Date.now()) }, audio);

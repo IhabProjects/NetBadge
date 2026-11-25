@@ -3,6 +3,7 @@ import { Check, FileText, Trash2, TriangleAlert , FileX } from 'lucide-react-nat
 import { EmptyState } from '@/components/States';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
+import { Rate } from '@/components/Rate';
 import { Card, ListGroup, ListRow, T, TimeChip } from '@/components/ui';
 import { isShownAsAgreed } from '@/data/consent';
 import { clock, LOW_CONFIDENCE, minutes, offset } from '@/data/format';
@@ -113,6 +114,8 @@ export default function Detail() {
             />
           ) : null}
         </ListGroup>
+
+        {c.summary.kind === 'points' ? <Rate conversationId={c.id} target="summary" /> : null}
       </ScrollView>
     </>
   );

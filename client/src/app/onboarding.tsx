@@ -42,7 +42,7 @@ const MAX_PICK = 3;
 const MAX_TOPICS = 5;
 
 export default function Onboarding() {
-  const { edit, step: stepParam, demo } = useLocalSearchParams<{ edit?: string; step?: string; demo?: string }>();
+  const { edit, step: stepParam } = useLocalSearchParams<{ edit?: string; step?: string }>();
   const editing = edit === '1';
   const insets = useSafeAreaInsets();
   const { profile, update } = useProfile();
@@ -55,21 +55,6 @@ export default function Onboarding() {
     if (stepParam !== undefined) setI(Math.min(Number(stepParam) || 0, STEPS.length - 1));
   }
 
-  // Dev only: netbadge://onboarding?demo=1 fills a demo founder profile (for demos and screenshots).
-  useEffect(() => {
-    if (!__DEV__ || demo !== '1') return;
-    update({
-      name: 'Mahmoud Tatari',
-      headline: 'Founder, B2B payments',
-      linkedinUrl: 'https://www.linkedin.com/in/mahmoud-tatari',
-      industries: ['Fintech', 'SaaS'],
-      goals: ['Meet investors', 'Find customers'],
-      topics: ['Payments', 'Go-to-market'],
-      consentPledge: true,
-      onboarded: true,
-    });
-    router.replace('/');
-  }, [demo, update]);
   const [draft, setDraft] = useState<Profile>(profile);
   const step: Step = STEPS[i];
   const [dir, setDir] = useState<1 | -1>(1);

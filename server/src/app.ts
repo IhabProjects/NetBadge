@@ -133,9 +133,11 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
     r.post('/v1/recordings', async (req, reply) => {
       const file = await req.file();
       if (!file) return reply.code(400).send({ error: 'audio_required' });
+      // Metadata as multipart fields sent before the file, or as query parameters (expo-file-system uploads).
+      const q = req.query as Record<string, string | undefined>;
       const f = (k: string) => {
         const v = file.fields[k];
-        return v && !Array.isArray(v) && v.type === 'field' ? String(v.value) : undefined;
+        return v && !Array.isArray(v) && v.type === 'field' ? String(v.value) : q[k];
       };
       const meta = z
         .object({
