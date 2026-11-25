@@ -9,11 +9,12 @@ const Env = z.object({
   STORAGE_DIR: z.string().default('./storage'),
   STT_PROVIDER: z.enum(['openai']).default('openai'),
   OPENAI_API_KEY: z.string().optional(),
-  /** anthropic = Claude; rules = deterministic code only (no model), for running without an LLM key. */
-  LLM_PROVIDER: z.enum(['anthropic', 'rules']).default('anthropic'),
-  LLM_MODEL: z.string().default('claude-opus-5-5'),
-  /** Judge for evals (C5, summary quality). */
-  JUDGE_MODEL: z.string().default('claude-sonnet-5-5'),
+  /** openai (uses OPENAI_API_KEY) | anthropic (Claude) | rules = deterministic code only, no model. */
+  LLM_PROVIDER: z.enum(['openai', 'anthropic', 'rules']).default('openai'),
+  /** Defaults per provider: gpt-5.5 / claude-opus-5-5. */
+  LLM_MODEL: z.string().optional(),
+  /** Judge for evals (C5, summary quality). Same vendor as LLM_PROVIDER (openai when rules). Defaults: gpt-5.4-mini / claude-sonnet-5-5. */
+  JUDGE_MODEL: z.string().optional(),
 });
 
 export const config = Env.parse(process.env);

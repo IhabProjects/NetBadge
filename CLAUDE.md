@@ -8,7 +8,7 @@ Phases 0-2 done (docs/phase-2.md). Backend + evals + firmware + real app flow bu
 - server/ (docs/backend.md), firmware/ (firmware/README.md, XIAO ESP32-S3 Sense), app BLE transfer + upload queue + phone mic.
 - Tests/evals: docs/tests.md (TC-01..05 manual). FR7 text eval passes (rules); real-audio eval found + fixed the announcement-fragment bug.
 - Repo: github.com/IhabProjects/NetBadge (private).
-Open: Anthropic key (LLM + judges), OpenAI credit (flouss key exhausted), firmware not yet run on hardware, judge calibration by a teammate.
+Open: OpenAI credit (flouss key exhausted; STT + LLM gpt-5.5 + judges all use it), firmware not yet run on hardware, judge calibration by a teammate.
 Open: 7-image Higgsfield retry approved (9.75 cr) but blocked by daily limit (design/phase2-prompts.md).
 
 ## Key files

@@ -24,7 +24,7 @@ Client: `EXPO_PUBLIC_API_URL=http://<LAN-IP>:8787` in client/.env. Badge input n
 | Env | Values | Note |
 |---|---|---|
 | STT_PROVIDER | `openai` (required, OPENAI_API_KEY) | gpt-4o-transcribe-diarize for speakers + whisper-1 verbose_json for per-segment confidence (exp(avg_logprob), weighted by overlap) |
-| LLM_PROVIDER | `anthropic` (default) · `rules` | anthropic = Claude Opus 5.5 structured outputs; rules = code only (no model) when no Anthropic key |
+| LLM_PROVIDER | `openai` (default) · `anthropic` · `rules` | openai = gpt-5.5 structured outputs (same OPENAI_API_KEY as STT); anthropic = Claude Opus 5.5; rules = code only (no model). LLM_MODEL / JUDGE_MODEL override (judge default gpt-5.4-mini, same vendor) |
 NFR10: confirm both provider orgs are set not to train on pilot data before the first event.
 
 ## Pipeline (src/pipeline/run.ts)
@@ -38,7 +38,7 @@ Stages persist; restart resumes. Sweep every 5 min: undecided after 1 h -> audio
 - Each speaker needs their own yes: quote found word for word in their own words AND matching the yes lexicon.
 - With a model, agreed = model agreed AND code agreed. Bad model output / refusal / error -> code rules alone.
 - Eval (rules): C1 100, C2 100, C3 0 false agreed, C4 100. C5 needs a judge validated by a teammate (not built).
-- Pool: server/evals/data/consent.jsonl (30 transcripts, team-editable). Add team-written ones and rerun, also with LLM_PROVIDER=anthropic.
+- Pool: server/evals/data/consent.jsonl (30 transcripts, team-editable). Add team-written ones and rerun, also with LLM_PROVIDER=openai.
 - Real audio (eval:audio): STT splits the announcement into fragments under a human label; fragments of >= 3 announcement words in the first 16 s are ignored, so "If anyone says no" is not a refusal.
 
 ## Summary (src/pipeline/summary.ts)
@@ -66,4 +66,4 @@ User · Recording (status, encrypted audio path, idempotency key) · Conversatio
 - Claude refusal fallbacks (server-side `fallbacks`) not enabled: a refusal already fails safe (consent -> code rules, summary -> rules draft).
 - TLS (NFR8 in transit): put the API behind HTTPS (reverse proxy / host) before the pilot. Token kept in AsyncStorage; move to expo-secure-store.
 - NFR11: Postgres frees deleted rows on autovacuum; run `VACUUM` daily in production to be sure within 24 h.
-- anthropic LLM path and judges typecheck but were not called (no Anthropic key). OpenAI STT ran on 12 clips before the key ran out of credit.
+- OpenAI LLM path (gpt-5.5) and judges (gpt-5.4-mini) typecheck but have not returned a result: the key has no credit (429 credit_balance_exhausted). A failed model call falls back to code rules. OpenAI STT ran on 12 clips before the credit ran out.

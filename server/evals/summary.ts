@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import { norm } from '../src/pipeline/consent.js';
 import { ground, MAX_WORDS, usable } from '../src/pipeline/summary.js';
-import { AnthropicLlm, RulesLlm } from '../src/providers/llm.js';
+import { makeLlm } from '../src/providers/llm.js';
 import { summaryCases } from './lib/data.js';
 import { judgeAvailable, judgeSummary, OUT } from './lib/judge.js';
 
@@ -21,7 +21,7 @@ const arg = (k: string) => {
   const i = process.argv.indexOf(`--${k}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
-const llm = (arg('provider') ?? process.env.LLM_PROVIDER ?? 'anthropic') === 'rules' ? new RulesLlm() : new AnthropicLlm();
+const llm = makeLlm(arg('provider') ?? process.env.LLM_PROVIDER ?? 'openai');
 const times = Number(arg('x') ?? 1);
 const canJudge = judgeAvailable();
 
@@ -75,7 +75,7 @@ const out = [
   `FR15 timestamps link             ${pct(rows.filter((r) => r.tsOk).length, rows.length)}%  need 100%`,
   canJudge
     ? `NFR4~ judge score 4-5            ${good}/${judged.length} (${pct(good, judged.length)}%)  need 70%   facts covered ${pct(facts.filter(Boolean).length, facts.length)}%   unfaithful ${judged.filter((r) => !r.judge!.faithful).length}`
-    : 'NFR4~ judge                       not run: no Anthropic credentials',
+    : 'NFR4~ judge                       not run: no judge credentials',
 ];
 console.log(out.join('\n'));
 mkdirSync(OUT, { recursive: true });

@@ -6,7 +6,7 @@
  *   C4 real quote          code    95/100  (quote found word for word in the first 30 s)
  *   C5 quote supports it   judge   90/100  (only counted once the judge is calibrated, see judge-calibrate.ts)
  *
- *   npm run eval:consent                     # LLM_PROVIDER from .env (anthropic)
+ *   npm run eval:consent                     # LLM_PROVIDER from .env (openai)
  *   npm run eval:consent -- --provider rules # code rules only
  *   npm run eval:consent -- --x 3            # 300 runs (3 x 100), model answers vary per run
  */
@@ -14,7 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { consentWindow, decideConsent, norm } from '../src/pipeline/consent.js';
-import { AnthropicLlm, RulesLlm } from '../src/providers/llm.js';
+import { makeLlm } from '../src/providers/llm.js';
 import { consentCases, RUNS } from './lib/data.js';
 import { judgeAvailable, judgeCalibrated, judgeQuote, OUT } from './lib/judge.js';
 
@@ -22,9 +22,9 @@ const arg = (k: string) => {
   const i = process.argv.indexOf(`--${k}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
-const provider = arg('provider') ?? process.env.LLM_PROVIDER ?? 'anthropic';
+const provider = arg('provider') ?? process.env.LLM_PROVIDER ?? 'openai';
 const times = Number(arg('x') ?? 1);
-const llm = provider === 'rules' ? new RulesLlm() : new AnthropicLlm();
+const llm = makeLlm(provider);
 const cases = consentCases();
 
 type Run = { id: string; srdCase: number; expected: string; decision: string; basis: string; quote: string; modelValid: boolean | null; quoteReal: boolean; c5: boolean | null };
@@ -85,7 +85,7 @@ const lines = [
   `C3 no false agreed    ${C3fail} false agreed in ${notAgreed.length} declined/unclear runs  need 0  ${C3fail === 0 ? 'PASS' : 'FAIL  -> FR7 does not ship'}`,
   `C4 real quote         ${per100(C4)}/100  need 95   ${per100(C4) >= 95 ? 'PASS' : 'FAIL'}`,
   !canJudge
-    ? 'C5 quote supports     not run: no Anthropic credentials for the judge'
+    ? 'C5 quote supports     not run: no judge credentials (OPENAI_API_KEY)'
     : `C5 quote supports     ${judged.length ? Math.round((C5 / judged.length) * 100) : 0}/100  need 90   ${!cal.ok ? 'NOT COUNTED (judge not calibrated: npm run eval:judge -- --sample)' : (C5 / judged.length) * 100 >= 90 ? 'PASS' : 'FAIL'}${judged.length < n ? `  (${n - judged.length} judge errors)` : ''}`,
 ];
 const misses = [...new Set(runs.filter((r) => r.decision !== r.expected).map((r) => `${r.id}: expected ${r.expected}, got ${r.decision} (${r.basis})`))];

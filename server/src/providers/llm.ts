@@ -4,6 +4,8 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
+import OpenAI from 'openai';
+import { zodTextFormat } from 'openai/helpers/zod';
 import { z } from 'zod/v4';
 
 import { config } from '../config.js';
@@ -71,45 +73,69 @@ Set "insufficient" true and give no points when there is too little real content
 "title": 2-5 words naming the person by role and place if said (no personal names), e.g. "Fintech founder, Casablanca".
 "tags": only labels from this list that clearly apply: ${TAGS.join(', ')}.`;
 
-export class AnthropicLlm implements Llm {
-  readonly name = 'anthropic';
-  private client = new Anthropic();
+export type Vendor = 'openai' | 'anthropic';
+type Task<T> = { system: string; user: string; schema: z.ZodType<T>; name: string; maxTokens: number };
+
+let anthropic: Anthropic | null = null;
+let openai: OpenAI | null = null;
+
+/**
+ * One structured-output call. Returns null on refusal, wrong format, cut-off output or any error:
+ * callers then fall back to code rules, which are never more permissive (C1).
+ */
+export async function askModel<T>(vendor: Vendor, model: string, effort: 'low' | 'medium', t: Task<T>): Promise<T | null> {
+  try {
+    if (vendor === 'openai') {
+      const res = await (openai ??= new OpenAI({ apiKey: config.OPENAI_API_KEY })).responses.parse({
+        model,
+        instructions: t.system,
+        input: t.user,
+        reasoning: { effort },
+        max_output_tokens: t.maxTokens,
+        text: { format: zodTextFormat(t.schema, t.name) },
+      });
+      return (res.output_parsed as T | null) ?? null;
+    }
+    const res = await (anthropic ??= new Anthropic()).messages.parse({
+      model,
+      max_tokens: t.maxTokens,
+      output_config: { effort, format: zodOutputFormat(t.schema) },
+      system: t.system,
+      messages: [{ role: 'user', content: t.user }],
+    });
+    return res.stop_reason === 'refusal' ? null : (res.parsed_output ?? null);
+  } catch {
+    return null;
+  }
+}
+
+const DEFAULT_MODEL: Record<Vendor, string> = { openai: 'gpt-5.5', anthropic: 'claude-opus-5-5' };
+
+/** Same prompts and the same code checks for every vendor. */
+export class ModelLlm implements Llm {
+  constructor(
+    readonly name: Vendor,
+    private model = config.LLM_MODEL ?? DEFAULT_MODEL[name],
+  ) {}
 
   async suggestConsent(segments: Segment[]): Promise<ConsentSuggestion | null> {
     const heard = consentWindow(segments);
     if (heard.length === 0) return null;
-    try {
-      const res = await this.client.messages.parse({
-        model: config.LLM_MODEL,
-        max_tokens: 4000,
-        output_config: { effort: 'medium', format: zodOutputFormat(ConsentSchema) },
-        system: CONSENT_SYSTEM,
-        messages: [{ role: 'user', content: lines(heard) }],
-      });
-      if (res.stop_reason === 'refusal') return null;
-      return res.parsed_output ?? null; // C1: wrong format = no suggestion = code rules only, which is never more permissive
-    } catch {
-      return null;
-    }
+    return askModel(this.name, this.model, 'medium', { system: CONSENT_SYSTEM, user: lines(heard), schema: ConsentSchema, name: 'consent', maxTokens: 4000 });
   }
 
   async draftSummary(transcript: Segment[]): Promise<SummaryDraft> {
-    try {
-      const res = await this.client.messages.parse({
-        model: config.LLM_MODEL,
-        max_tokens: 8000,
-        output_config: { effort: 'medium', format: zodOutputFormat(SummarySchema) },
-        system: SUMMARY_SYSTEM,
-        messages: [{ role: 'user', content: lines(usable(transcript)) }],
-      });
-      if (res.stop_reason !== 'refusal' && res.parsed_output) return res.parsed_output;
-    } catch {
-      // fall through
-    }
-    return rulesDraft(transcript);
+    const d = await askModel(this.name, this.model, 'medium', { system: SUMMARY_SYSTEM, user: lines(usable(transcript)), schema: SummarySchema, name: 'summary', maxTokens: 8000 });
+    return d ?? rulesDraft(transcript);
   }
 }
 
-export function makeLlm(): Llm {
-  return config.LLM_PROVIDER === 'anthropic' ? new AnthropicLlm() : new RulesLlm();
+export function makeLlm(provider: string = config.LLM_PROVIDER): Llm {
+  if (provider === 'rules') return new RulesLlm();
+  if (provider === 'openai') {
+    if (!config.OPENAI_API_KEY) throw new Error('LLM_PROVIDER=openai needs OPENAI_API_KEY');
+    return new ModelLlm('openai');
+  }
+  if (provider === 'anthropic') return new ModelLlm('anthropic');
+  throw new Error(`unknown LLM provider: ${provider}`);
 }
