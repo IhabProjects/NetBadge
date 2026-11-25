@@ -21,9 +21,56 @@ export const EVENT_MARGIN_MS = 1 * H;
 export const readDetails = (b: Uint8Array | null | undefined): EventDetails => (b ? decryptJson<EventDetails>(b) : {});
 export const writeDetails = (d: EventDetails) => encryptJson(d);
 
+/** How long after an event's end a forgotten check-in still counts. */
+export const ATTEND_GRACE_MS = 6 * H;
+/** Check-in opens this long before the event starts. */
+export const ATTEND_OPENS_MS = 12 * H;
+
+/** The event the user is checked in to, or null (expired check-ins are cleared). */
+export async function attendingEvent(userId: string) {
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { attendingEventId: true, attendingSince: true } });
+  if (!u?.attendingEventId) return null;
+  const ev = await prisma.event.findFirst({ where: { id: u.attendingEventId, userId } });
+  const expired = !ev || Date.now() > Math.max(ev.endsAt.getTime(), (u.attendingSince?.getTime() ?? 0) + 4 * H) + ATTEND_GRACE_MS;
+  if (expired) {
+    await prisma.user.update({ where: { id: userId }, data: { attendingEventId: null, attendingSince: null } });
+    return null;
+  }
+  return { event: ev, since: u.attendingSince ?? ev.startsAt };
+}
+
+/** Check in / out. Checking in stretches the event to now; leaving stretches its end to now. */
+export async function setAttending(userId: string, eventId: string, on: boolean) {
+  const ev = await prisma.event.findFirstOrThrow({ where: { id: eventId, userId } });
+  const now = new Date();
+  if (on) {
+    const prev = await attendingEvent(userId);
+    if (prev && prev.event.id !== eventId) await setAttending(userId, prev.event.id, false);
+    await prisma.event.update({
+      where: { id: eventId },
+      data: { startsAt: new Date(Math.min(ev.startsAt.getTime(), now.getTime())), endsAt: new Date(Math.max(ev.endsAt.getTime(), now.getTime())), source: ev.source === 'auto' ? 'manual' : ev.source },
+    });
+    await prisma.user.update({ where: { id: userId }, data: { attendingEventId: eventId, attendingSince: now } });
+    await adoptConversations(userId, eventId);
+  } else {
+    await prisma.event.update({ where: { id: eventId }, data: { endsAt: new Date(Math.max(ev.endsAt.getTime(), now.getTime())) } });
+    await prisma.user.updateMany({ where: { id: userId, attendingEventId: eventId }, data: { attendingEventId: null, attendingSince: null } });
+  }
+}
+
 /** Puts one conversation in an event (existing or new auto event). Returns the event id. */
 export async function assignEvent(userId: string, conversationId: string, startedAt: Date): Promise<string> {
   const t = startedAt.getTime();
+  // Checked in: anything recorded since the check-in (with a little slack) belongs to that event.
+  const att = await attendingEvent(userId);
+  if (att && t >= att.since.getTime() - EVENT_MARGIN_MS) {
+    await prisma.event.update({
+      where: { id: att.event.id },
+      data: { startsAt: new Date(Math.min(att.event.startsAt.getTime(), t)), endsAt: new Date(Math.max(att.event.endsAt.getTime(), t)) },
+    });
+    await prisma.conversation.update({ where: { id: conversationId }, data: { eventId: att.event.id } });
+    return att.event.id;
+  }
   const named = await prisma.event.findFirst({
     where: { userId, source: { not: 'auto' }, startsAt: { lte: new Date(t + EVENT_MARGIN_MS) }, endsAt: { gte: new Date(t - EVENT_MARGIN_MS) } },
     orderBy: { startsAt: 'desc' },

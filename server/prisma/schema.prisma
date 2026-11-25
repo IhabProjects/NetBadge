@@ -19,6 +19,9 @@ model User {
   profile       Json?
   /// FR21: keep this participant's data after the pilot ends.
   keepAfterPilot Boolean       @default(false)
+  /// "I'm attending": while set, new conversations go into this event.
+  attendingEventId String?
+  attendingSince   DateTime?
   recordings    Recording[]
   conversations Conversation[]
   events        Event[]

@@ -293,3 +293,46 @@ describe('scout dedupe', () => {
     expect(out[0]!.imageUrl).toBe('https://x/y.jpg');
   });
 });
+
+describe("I'm attending", () => {
+  it('sends new conversations to the event while checked in, not after leaving; refuses far-future events', async () => {
+    const app = await buildApp({ stt: new ScriptStt([AGREED]), llm: new RulesLlm() });
+    const t = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>().token;
+    const h = { authorization: `Bearer ${t}` };
+    const wav = path.join(tmpdir(), 'nb-attend.wav');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=2', wav]);
+    const audio = readFileSync(wav);
+    const record = async (startedAt: number) => {
+      const b = '----nb' + startedAt;
+      const payload = Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="audio"; filename="r.wav"\r\nContent-Type: audio/wav\r\n\r\n`), audio, Buffer.from(`\r\n--${b}--\r\n`)]);
+      const qs = `clientUploadId=att-${startedAt}&startedAt=${startedAt}&source=phone&crc32=${crc32(audio).toString(16).padStart(8, '0')}`;
+      const id = (await app.inject({ method: 'POST', url: `/v1/recordings?${qs}`, headers: { ...h, 'content-type': `multipart/form-data; boundary=${b}` }, payload })).json<{ id: string }>().id;
+      for (let i = 0; i < 200; i++) {
+        const r = (await app.inject({ method: 'GET', url: `/v1/recordings/${id}`, headers: h })).json<{ status: string; conversationId: string }>();
+        if (r.status === 'done') return r.conversationId;
+        await new Promise((x) => setTimeout(x, 30));
+      }
+      throw new Error('timeout');
+    };
+    const now = Date.now();
+    // Listed for later tonight, but the user checks in now.
+    const ev = (await app.inject({ method: 'POST', url: '/v1/events', headers: h, payload: { title: 'Pitch night', startsAt: now + 5 * 3600_000, endsAt: now + 8 * 3600_000, source: 'manual' } })).json<{ id: string }>().id;
+    expect((await app.inject({ method: 'POST', url: `/v1/events/${ev}/attend`, headers: h, payload: { attending: true } })).statusCode).toBe(200);
+    const list = (await app.inject({ method: 'GET', url: '/v1/events', headers: h })).json<{ id: string; attending: boolean }[]>();
+    expect(list.find((x) => x.id === ev)?.attending).toBe(true);
+
+    const c1 = await record(Date.now());
+    const detail = (await app.inject({ method: 'GET', url: `/v1/events/${ev}`, headers: h })).json<{ conversations: { id: string }[]; attending: boolean }>();
+    expect(detail.conversations.map((c) => c.id)).toContain(c1);
+
+    await app.inject({ method: 'POST', url: `/v1/events/${ev}/attend`, headers: h, payload: { attending: false } });
+    const c2 = await record(Date.now() + 2 * 86_400_000);
+    const after = (await app.inject({ method: 'GET', url: `/v1/events/${ev}`, headers: h })).json<{ conversations: { id: string }[]; attending: boolean }>();
+    expect(after.attending).toBe(false);
+    expect(after.conversations.map((c) => c.id)).not.toContain(c2);
+
+    const far = (await app.inject({ method: 'POST', url: '/v1/events', headers: h, payload: { title: 'Next month', startsAt: now + 30 * 86_400_000, endsAt: now + 30 * 86_400_000 + 3600_000, source: 'manual' } })).json<{ id: string }>().id;
+    expect((await app.inject({ method: 'POST', url: `/v1/events/${far}/attend`, headers: h, payload: { attending: true } })).statusCode).toBe(409);
+    await app.close();
+  });
+});

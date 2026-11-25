@@ -1,5 +1,6 @@
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
+  CalendarCheck,
   CalendarSearch,
   Check,
   ExternalLink,
@@ -151,7 +152,9 @@ export default function EventScreen() {
           {e.brief?.theme ? <T variant="body">{e.brief.theme}</T> : null}
         </View>
 
-        {e.source === 'auto' ? (
+        <AttendCard e={e} onChange={(attending) => setE({ ...e, attending })} />
+
+        {e.source === 'auto' || !e.title ? (
           <Card style={s.findCard}>
             <View style={s.rowCenter}>
               <CalendarSearch size={20} strokeWidth={1.75} color={color.ink} />
@@ -311,7 +314,7 @@ export default function EventScreen() {
             />
           ) : null}
           <ListRow icon={<MessageSquareQuote size={22} strokeWidth={icon.stroke} color={color.ink} />} title="Ask about this event" chevron onPress={() => router.push(`/ask?q=${encodeURIComponent(`What happened at ${eventTitle(e)}?`)}` as never)} />
-          {e.source !== 'auto' ? (
+          {e.source !== 'auto' && e.title ? (
             <ListRow icon={<CalendarSearch size={22} strokeWidth={icon.stroke} color={color.ink} />} title="Find the details again" chevron onPress={() => router.push(findHref as never)} />
           ) : null}
           {upcoming ? <ListRow icon={<Mic size={22} strokeWidth={icon.stroke} color={color.ink} />} title="Record at this event" chevron onPress={() => router.push('/record')} /> : null}
@@ -319,6 +322,73 @@ export default function EventScreen() {
         </ListGroup>
       </ScrollView>
     </>
+  );
+}
+
+const isPast = (e: { endsAt: number }) => e.endsAt < nowMs();
+const nowMs = () => Date.now();
+
+/** "I'm attending": while on, every conversation recorded (phone or badge) is grouped into this event. */
+function AttendCard({ e, onChange }: { e: EventDetail; onChange: (attending: boolean) => void }) {
+  const { refresh, showToast } = useStore();
+  const [busy, setBusy] = useState(false);
+  const toggle = async (on: boolean) => {
+    setBusy(true);
+    try {
+      await api.attend(e.id, on);
+      if (on) haptic.success();
+      else haptic.tap();
+      onChange(on);
+      void refresh();
+    } catch {
+      showToast({ message: on ? 'Check-in opens on the day of the event.' : 'Could not leave. Try again.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (e.attending) {
+    return (
+      <View style={s.attendOn} accessibilityLiveRegion="polite">
+        <View style={s.rowCenter}>
+          <View style={s.liveDot} />
+          <T variant="label" color={color.onAccent} style={{ flex: 1 }}>
+            You are attending
+          </T>
+        </View>
+        <T variant="meta" color="rgba(244,242,238,0.85)">
+          Every conversation you record now, on the phone or the badge, is saved to this event.
+        </T>
+        <View style={s.attendActions}>
+          <Pressable onPress={() => router.push('/record')} style={s.attendPrimary} accessibilityRole="button">
+            <Mic size={16} strokeWidth={1.75} color={color.accent} />
+            <T variant="label" color={color.accent}>
+              Record
+            </T>
+          </Pressable>
+          <Pressable onPress={() => void toggle(false)} disabled={busy} style={s.attendGhost} accessibilityRole="button">
+            {busy ? <ActivityIndicator size="small" color={color.onAccent} /> : <T variant="label" color={color.onAccent}>Leave event</T>}
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+  if (!e.canAttend) {
+    return !isPast(e) ? (
+      <View style={s.attendHint}>
+        <CalendarCheck size={16} strokeWidth={1.75} color={color.secondary} />
+        <T variant="caption" style={{ flex: 1 }}>
+          On the day, tap “I’m attending” so every conversation is grouped here.
+        </T>
+      </View>
+    ) : null;
+  }
+  return (
+    <View style={{ marginBottom: space.xl, gap: space.xs }}>
+      <Button label="I’m attending this event" icon={<CalendarCheck size={18} strokeWidth={1.75} color={color.onAccent} />} onPress={() => void toggle(true)} loading={busy} />
+      <T variant="caption" style={{ textAlign: 'center' }}>
+        Conversations you record are grouped here until you leave.
+      </T>
+    </View>
   );
 }
 
@@ -401,5 +471,11 @@ const s = StyleSheet.create({
   checkOn: { backgroundColor: color.accent, borderColor: color.accent },
   doneText: { textDecorationLine: 'line-through', color: color.secondary },
   source: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
+  attendOn: { backgroundColor: color.accent, borderRadius: radius.card, padding: space.lg, gap: space.sm, marginBottom: space.xl },
+  liveDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: color.onAccent },
+  attendActions: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
+  attendPrimary: { flex: 1, height: 44, borderRadius: radius.pill, backgroundColor: color.onAccent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  attendGhost: { flex: 1, height: 44, borderRadius: radius.pill, borderWidth: 1, borderColor: 'rgba(244,242,238,0.5)', alignItems: 'center', justifyContent: 'center' },
+  attendHint: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.xl, paddingHorizontal: space.xs },
   bullet: { flexDirection: 'row', gap: space.sm },
 });

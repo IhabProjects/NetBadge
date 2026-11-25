@@ -22,6 +22,7 @@ export type EventKind =
   | 'followup_sent'
   | 'ask'
   | 'ask_feedback'
+  | 'event_attend'
   | ClientEvent;
 type Data = Record<string, string | number | boolean | null>;
 

@@ -1,6 +1,6 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowUpRight, CalendarPlus, CalendarSearch, ChevronRight, ListChecks, Sparkles } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
@@ -26,8 +26,20 @@ export default function Events() {
   const [query, setQuery] = useState('');
   const { view: viewParam } = useLocalSearchParams<{ view?: string }>();
   const [view, setView] = useState<'mine' | 'discover'>(viewParam === 'discover' ? 'discover' : 'mine');
+  const [seenView, setSeenView] = useState(viewParam);
+  if (viewParam !== seenView) {
+    setSeenView(viewParam);
+    if (viewParam === 'discover' || viewParam === 'mine') setView(viewParam);
+  }
   const [refreshing, setRefreshing] = useState(false);
   const ranking = useRef(new Set<string>());
+
+  // Fresh every time the tab is shown (check-ins, new conversations, planned events).
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+    }, [refresh]),
+  );
 
   // The ranking agent runs by itself when an event's goal or conversations changed.
   useEffect(() => {
@@ -58,6 +70,7 @@ export default function Events() {
   const past = events.filter((e) => !upcoming.includes(e));
   const focus = past.find((e) => e.ranking && e.ranking.ranked.length > 0);
   const openPromises = events.reduce((n, e) => n + e.openPromises, 0);
+  const attending = events.find((e) => e.attending) ?? null;
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -137,6 +150,7 @@ export default function Events() {
           )
         ) : status === 'ready' ? (
           <>
+            {attending ? <AttendingBanner e={attending} /> : null}
             {focus ? <FollowUpFirst e={focus} /> : null}
 
             {openPromises ? (
@@ -249,6 +263,49 @@ function FollowUpFirst({ e }: { e: EventSummary }) {
   );
 }
 
+/** Checked in: where new conversations go, with Record one tap away. */
+function AttendingBanner({ e }: { e: EventSummary }) {
+  const n = e.counts.agreed + e.counts.notRecorded;
+  return (
+    <Pressable onPress={() => router.push(`/event/${e.id}`)} style={({ pressed }) => [s.attend, pressed && isIOS && { opacity: 0.9 }]} accessibilityRole="button" accessibilityLabel={`You are at ${eventTitle(e)}`}>
+      <View style={s.attendTop}>
+        <View style={s.attendDot} />
+        <T variant="caption" color="rgba(244,242,238,0.8)" style={{ letterSpacing: 0.4 }}>
+          YOU ARE AT
+        </T>
+      </View>
+      <T variant="heading" color={color.onAccent} numberOfLines={2}>
+        {eventTitle(e)}
+      </T>
+      <T variant="meta" color="rgba(244,242,238,0.8)">
+        {n ? `${n} conversation${n > 1 ? 's' : ''} so far` : 'No conversations yet'} · new recordings are saved here
+      </T>
+      <View style={s.attendRow}>
+        <Pressable
+          onPress={() => {
+            haptic.impact();
+            router.push('/record');
+          }}
+          style={s.attendRecord}
+          accessibilityRole="button"
+          accessibilityLabel="Record a conversation at this event"
+        >
+          <View style={s.attendRecDot} />
+          <T variant="label" color={color.accent}>
+            Record
+          </T>
+        </Pressable>
+        <View style={s.attendOpen}>
+          <T variant="label" color={color.onAccent}>
+            Open event
+          </T>
+          <ChevronRight size={16} strokeWidth={1.75} color={color.onAccent} />
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <Animated.View layout={LinearTransition.duration(220)} style={{ marginBottom: space.xl }}>
@@ -356,6 +413,13 @@ const s = StyleSheet.create({
   viewSeg: { flexDirection: 'row', backgroundColor: color.chip, borderRadius: 10, padding: 2, marginBottom: space.lg },
   viewSegItem: { flex: 1, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   viewSegOn: { backgroundColor: color.surface, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+  attend: { backgroundColor: color.accent, borderRadius: radius.sheet, padding: space.lg, gap: space.xs, marginBottom: space.xl },
+  attendTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  attendDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: color.onAccent },
+  attendRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginTop: space.sm },
+  attendRecord: { flexDirection: 'row', alignItems: 'center', gap: space.sm, height: 40, paddingHorizontal: space.lg, borderRadius: radius.pill, backgroundColor: color.onAccent },
+  attendRecDot: { width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: color.accent },
+  attendOpen: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   focus: { backgroundColor: color.accent, borderRadius: radius.sheet, padding: space.lg, marginBottom: space.xl, gap: space.xs },
   focusHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingBottom: space.sm },
   focusRow: {

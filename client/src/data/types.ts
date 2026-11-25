@@ -86,6 +86,10 @@ export type EventSummary = {
   ranking: Ranking | null;
   rankingStale: boolean;
   counts: { agreed: number; notRecorded: number };
+  /** "I'm attending": new conversations go into this event. */
+  attending: boolean;
+  /** Check-in is open (12 h before the start until 6 h after the end). */
+  canAttend: boolean;
   top: { conversationId: string; title: string; reason: string } | null;
   openPromises: number;
 };

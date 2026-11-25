@@ -10,7 +10,7 @@ import { brainFor } from '../agents/brain.js';
 import { contactCard } from '../agents/contact.js';
 import { findEvent, getDiscover, startDiscover } from '../agents/finder.js';
 import { draftFollowUp, LIMITS } from '../agents/followup.js';
-import { adoptConversations, profileOf, pruneEmptyAuto, readDetails, summaryText, updatePayload, writeDetails } from '../agents/library.js';
+import { adoptConversations, ATTEND_GRACE_MS, ATTEND_OPENS_MS, attendingEvent, profileOf, setAttending, pruneEmptyAuto, readDetails, summaryText, updatePayload, writeDetails } from '../agents/library.js';
 import { prepEvent } from '../agents/prep.js';
 import { cityKey, dedupeEvents, isScanning, scanCity, scanDue } from '../agents/scout.js';
 import { rankEvent, rankingKey } from '../agents/rank.js';
@@ -83,8 +83,12 @@ export function agenticRoutes(r: FastifyInstance, deps: Deps) {
     };
   };
 
+  /** The window in which "I'm attending" can be turned on. */
+  const canAttend = (e: { startsAt: Date; endsAt: Date }) => Date.now() >= e.startsAt.getTime() - ATTEND_OPENS_MS && Date.now() <= e.endsAt.getTime() + ATTEND_GRACE_MS;
+
   // ---------- Events ----------
   r.get('/v1/events', async (req) => {
+    const att = await attendingEvent(req.userId);
     const evs = await prisma.event.findMany({ where: { userId: req.userId }, orderBy: { startsAt: 'desc' } });
     const out = [];
     for (const e of evs) {
@@ -95,6 +99,8 @@ export function agenticRoutes(r: FastifyInstance, deps: Deps) {
       const topConv = top && convs.find((c) => c.id === top.conversationId);
       out.push({
         ...w,
+        attending: att?.event.id === e.id,
+        canAttend: canAttend(e),
         prep: undefined,
         top: top && topConv && topConv.decision === 'agreed' ? { conversationId: top.conversationId, title: topConv.title, reason: top.reason } : null,
         openPromises: convs.reduce((n, c) => n + (c.decision === 'agreed' ? (c.contact?.promises.filter((p) => !p.done).length ?? 0) : 0), 0),
@@ -119,7 +125,20 @@ export function agenticRoutes(r: FastifyInstance, deps: Deps) {
         }
       }
     }
-    return { ...eventWire(e, convs), conversations: convs };
+    const att = await attendingEvent(req.userId);
+    return { ...eventWire(e, convs), attending: att?.event.id === e.id, canAttend: canAttend(e), conversations: convs };
+  });
+
+  /** "I'm attending this event": new conversations go here until the user leaves (or it expires). */
+  r.post('/v1/events/:id/attend', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { attending } = z.object({ attending: z.boolean() }).parse(req.body);
+    const e = await prisma.event.findFirst({ where: { id, userId: req.userId } });
+    if (!e) return reply.code(404).send({ error: 'not_found' });
+    if (attending && !canAttend(e)) return reply.code(409).send({ error: 'not_now' });
+    await setAttending(req.userId, id, attending);
+    await logEvent('event_attend', { userId: req.userId, data: { on: attending } });
+    return { attending };
   });
 
   r.post('/v1/events', async (req) => {

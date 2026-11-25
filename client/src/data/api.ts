@@ -93,6 +93,7 @@ export const api = {
   discover: (city?: string) => call<DiscoverFeed>(`/v1/discover?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}${city ? `&city=${encodeURIComponent(city)}` : ''}`),
   refreshDiscover: (city: string) => call<{ scanning: boolean }>('/v1/discover/refresh', { method: 'POST', body: JSON.stringify({ city, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) }),
   planDiscovered: (id: string) => call<{ id: string }>(`/v1/discover/${encodeURIComponent(id)}/plan`, { method: 'POST', body: '{}' }),
+  attend: (id: string, attending: boolean) => call<{ attending: boolean }>(`/v1/events/${encodeURIComponent(id)}/attend`, { method: 'POST', body: JSON.stringify({ attending }) }),
   rank: (id: string) => call<Ranking>(`/v1/events/${encodeURIComponent(id)}/rank`, { method: 'POST', body: '{}' }),
   prep: (id: string) => call<Prep>(`/v1/events/${encodeURIComponent(id)}/prep`, { method: 'POST', body: '{}' }),
   moveConversation: (id: string, eventId: string | null) => call<void>(`/v1/conversations/${encodeURIComponent(id)}/event`, { method: 'PUT', body: JSON.stringify({ eventId }) }),

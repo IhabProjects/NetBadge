@@ -59,6 +59,7 @@ Entrepreneurs meet dozens of people at startup events and forget most of what wa
 - **Offline-first.** Recordings wait safely on the phone and upload when the phone is back online. The badge deletes a file only after the phone confirms it arrived intact (CRC-32).
 - **Live consent check (phone).** While the phone records, a fast pass shows each yes or no within about 2 seconds. A second pass labels every voice. If someone says no, the main button becomes **Delete now**.
 - **Events, ready before you look.** Every week a scout agent searches the city in each user's profile (Luma, Meetup, Eventbrite, incubators, universities, LinkedIn) and fills the **Discover** tab with upcoming events and their flyers. One tap, **Plan to go**, adds an event with its brief.
+- **"I'm attending".** Check in on the event page and every conversation you record, on the phone or the badge, is grouped into that event until you leave. Home shows a **You are at…** banner with Record one tap away.
 - **Find any event.** Search a city by field and keyword: four search agents run in parallel and results arrive one by one, flyers first. You can also pick an entry from your calendar, or add an event yourself with a custom date and time sheet.
 - **Agentic after the event.** Conversations are grouped into events automatically. Contact cards record who the person is, what they need and offer, and what each side promised. People are ranked against your goal, with the words that justify it. A follow-up (LinkedIn, email or WhatsApp, in English or French) is drafted with a real detail from the talk.
 - **Ask NetBadge.** A chat agent searches your own events and conversations and answers as it types, with quotes you can open. It supports chat history, stop, regenerate, copy and feedback. Chats stay on the phone.
@@ -78,10 +79,15 @@ Entrepreneurs meet dozens of people at startup events and forget most of what wa
 | <img src="docs/screenshots/follow-up.png" width="240" alt="Follow-up"> | <img src="docs/screenshots/find-event.png" width="240" alt="Find an event"> | <img src="docs/screenshots/search-live.png" width="240" alt="Live search"> |
 | LinkedIn, email or WhatsApp, English or French, built on what they said. | Discover by city, field and keyword; pick from your calendar; or add your own. | Four search agents in parallel, results stream in, flyers first. |
 
-| Search results | Recording with live consent | Ask NetBadge |
+| You are at (check-in) | Search results | Recording with live consent |
 |---|---|---|
-| <img src="docs/screenshots/search-results.png" width="240" alt="Search results"> | <img src="docs/screenshots/recording.png" width="240" alt="Recording"> | <img src="docs/screenshots/ask.png" width="240" alt="Ask"> |
-| Real events with their flyers; **Show more** loads another page. | Announcement, consent window, mic level, one-tap stop or delete. | A chat over your own conversations, with streamed answers and citations. |
+| <img src="docs/screenshots/attending.png" width="240" alt="Attending"> | <img src="docs/screenshots/search-results.png" width="240" alt="Search results"> | <img src="docs/screenshots/recording.png" width="240" alt="Recording"> |
+| Checked in: new recordings go to this event; Record or open it. | Real events with their flyers; **Show more** loads another page. | Announcement, consent window, mic level, one-tap stop or delete. |
+
+| Ask NetBadge | | |
+|---|---|---|
+| <img src="docs/screenshots/ask.png" width="240" alt="Ask"> | | |
+| A chat over your own conversations, with streamed answers and citations. | | |
 
 ---
 
@@ -519,6 +525,7 @@ All `/v1` routes need `Authorization: Bearer <token>`, except `register`.
 | `GET` `PATCH` `DELETE` | `/v1/events/:id` | Detail with conversations; set the goal, apply a finder result |
 | `POST` | `/v1/events/find` | Event finder agent (calendar entry, link, words, city, time) |
 | `POST` `GET` | `/v1/events/discover` · `/discover/:job` | Discover agent: starts 4 parallel search lanes (Luma/Meetup, Eventbrite, incubators/universities, LinkedIn/organizers) and returns a job; poll for events with flyers as each lane finishes; `page` + `exclude` for more |
+| `POST` | `/v1/events/:id/attend` | "I'm attending" on or off (open from 12 h before the start until 6 h after the end) |
 | `POST` | `/v1/events/:id/rank` · `/prep` | Ranking agent · prep agent |
 | `PUT` | `/v1/conversations/:id/event` | Move a conversation to another event |
 | `POST` | `/v1/conversations/:id/followup` · `/followup/sent` | Draft a follow-up · log that it was sent (PRD metric) |
@@ -683,7 +690,7 @@ Manual hardware tests TC-01 to TC-05 (agreed, declined, double-press delete, off
 | Server | Fastify + Prisma + Postgres: idempotent CRC-checked uploads, encrypted audio and payloads, resumable pipeline, 1-hour sweep, owner-only access, content-free logs, purge |
 | Consent (FR7) | Model suggests, code decides; refusal lexicon; one yes per voice; announcement fragments ignored; live preview with fast + voices lanes |
 | Transcripts and summaries | Diarized transcript with confidence, grounded 3-part summaries that describe the other person |
-| Events | Auto-grouping by time, event finder (calendar / link / web), Discover with parallel lanes and flyers, weekly city scout, add your own with a custom date-time sheet, prep |
+| Events | "I'm attending" check-in (home banner, record screen shows where it saves), auto-grouping by time, event finder (calendar / link / web), Discover with parallel lanes and flyers, weekly city scout, add your own with a custom date-time sheet, prep |
 | People and follow-up | Contact cards, ranking against the event goal, follow-up drafts in 3 channels and 2 languages, promises tracker, move between events |
 | Ask NetBadge | Tool-using agent, streamed answers, chat history on the phone, stop / regenerate / copy / feedback, citations |
 | App | Events / Ask / Badge / You tabs, phone-mic recording with live consent, badge pairing and transfer, offline upload queue, ratings, profile with city |

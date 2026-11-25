@@ -19,6 +19,7 @@ import { Button, Card, ListGroup, ListRow, T } from '@/components/ui';
 import { ANNOUNCEMENT } from '@/data/announcement';
 import { api } from '@/data/api';
 import { offset } from '@/data/format';
+import { eventTitle } from '@/data/events';
 import { useStore } from '@/data/store';
 import { checkLive, PHONE_RECORDING, type LiveResult, type QuickResult } from '@/data/liveConsent';
 import { enqueue, fileCrc, inbox, whenDecided } from '@/data/uploads';
@@ -44,7 +45,9 @@ const CHECK_STEPS = [
 export default function Record() {
   useKeepAwake();
   const insets = useSafeAreaInsets();
-  const { showToast, kickUploads, online, refresh, processing } = useStore();
+  const { showToast, kickUploads, online, refresh, processing, events } = useStore();
+  const attendingEv = events.find((e) => e.attending);
+  const attendingTitle = attendingEv ? eventTitle(attendingEv) : null;
   const recorder = useAudioRecorder(PHONE_RECORDING);
   const announce = useAudioPlayer(require('../../assets/audio/announce.m4a'));
   const deleted = useAudioPlayer(require('../../assets/audio/deleted.m4a'));
@@ -248,7 +251,9 @@ export default function Record() {
     <View style={[s.root, { paddingTop: insets.top + space.sm, paddingBottom: insets.bottom + space.md }]}>
       <View style={s.header}>
         <View style={{ flex: 1 }}>
-          <T variant="meta">{live ? 'Phone recording' : phase === 'checking' ? 'After recording' : 'NetBadge'}</T>
+          <T variant="meta" numberOfLines={1}>
+            {live ? (attendingTitle ? `Saving to ${attendingTitle}` : 'Phone recording') : phase === 'checking' ? 'After recording' : 'NetBadge'}
+          </T>
           <T variant="heading">
             {phase === 'announcing' ? 'Playing the announcement' : live ? (sec < 30 ? 'Waiting for everyone’s yes' : 'In conversation') : phase === 'checking' ? 'Checking consent' : ' '}
           </T>
