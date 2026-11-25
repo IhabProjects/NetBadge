@@ -9,6 +9,7 @@ import { Directory, File, Paths, UploadType } from 'expo-file-system';
 import { crc32, crcHex } from '@/badge/bytes';
 
 import { api, API_URL, authHeaders, forgetToken } from './api';
+import { mimeFor } from './liveConsent';
 
 export type Upload = {
   clientUploadId: string;
@@ -110,7 +111,7 @@ export async function flushUploads(): Promise<number> {
           httpMethod: 'POST',
           uploadType: UploadType.MULTIPART,
           fieldName: 'audio',
-          mimeType: u.uri.endsWith('.wav') ? 'audio/wav' : 'audio/mp4',
+          mimeType: mimeFor(u.uri),
           headers: await authHeaders(),
         });
         status = res.status;

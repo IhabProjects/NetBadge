@@ -10,7 +10,8 @@ import type { Conversation as Row } from './generated/prisma/client.js';
 import { decryptJson, newToken, sha256 } from './lib/crypto.js';
 import { parseLinkedInText, pdfText } from './lib/linkedin.js';
 import { GOALS, INDUSTRIES, TOPICS } from './lib/vocab.js';
-import { deleteAudio, storeAudio } from './pipeline/audio.js';
+import { deleteAudio, storeAudio, withAudioBuffer } from './pipeline/audio.js';
+import { CONSENT_WINDOW_SEC, liveConsent } from './pipeline/consent.js';
 import { processRecording, type Deps } from './pipeline/run.js';
 import type { Agreed, Conversation, Payload } from './types.js';
 
@@ -122,6 +123,34 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
       const text = await pdfText(new Uint8Array(buf)).catch(() => '');
       if (text.trim().length < 20) return reply.code(422).send({ error: 'no_text_in_pdf' });
       return parseLinkedInText(text);
+    });
+
+    // ---------- Live consent preview (phone recording only) ----------
+    /**
+     * multipart `audio`: the phone recording so far (first ~40 s). Transcribed with speaker labels and
+     * read by the code consent rules. Display only: the finished upload is decided again in full.
+     * The audio is never stored: it exists in a private temp dir for one STT call.
+     */
+    const liveBusy = new Set<string>();
+    r.post('/v1/live/consent', async (req, reply) => {
+      if (liveBusy.has(req.userId)) return reply.code(429).send({ error: 'busy' });
+      const file = await req.file();
+      if (!file) return reply.code(400).send({ error: 'audio_required' });
+      const data = await file.toBuffer();
+      if (data.length < 2000) return { voices: [], decision: 'unclear', reason: null, basis: 'no_speech' };
+      liveBusy.add(req.userId);
+      try {
+        const seq = Number((req.query as { seq?: string }).seq ?? 0) || 0;
+        const segments = await withAudioBuffer(data, CONSENT_WINDOW_SEC + 5, (f) =>
+          deps.stt.transcribe(f, { recordingId: `live-${req.userId}`, seq, purpose: 'consent' }),
+        );
+        return liveConsent(segments);
+      } catch (e) {
+        req.log.warn({ err: (e as Error).message }, 'live consent failed');
+        return reply.code(502).send({ error: 'stt_failed' });
+      } finally {
+        liveBusy.delete(req.userId);
+      }
     });
 
     // ---------- Recordings (FR11) ----------

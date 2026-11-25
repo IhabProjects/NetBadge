@@ -196,6 +196,29 @@ flowchart TD
 
 **How the code knows how many people spoke.** The speech model returns diarized segments: each piece of speech carries a speaker label (A, B, C…) assigned from voice characteristics. After the announcement and noise are removed, the code counts the distinct labels in the first 30 seconds. With fewer than two voices the result is **unclear**, because one person's yes cannot stand in for everyone's. Diarization can be wrong (similar voices, overlapping speech), and the rules only ever fail toward "unclear". That is why the spoken-audio eval also tracks speaker-count accuracy.
 
+### Live consent preview (phone recordings only)
+
+While the phone records, the app sends the audio so far to `/v1/live/consent` every few seconds during the first ~36 s. The server labels the voices, applies the same code rules, and returns each voice with what it said. The screen shows **Voice 1 · said yes "Yes, go ahead"**, **Voice 2 · no yes yet**, and so on. If someone says no, the main button becomes **Delete now**.
+
+```mermaid
+sequenceDiagram
+    participant App as Phone (recording)
+    participant S as Server
+    participant STT as Speech-to-text (diarized)
+    loop every ~4 s until 36 s, or until someone says no
+        App->>S: POST /v1/live/consent (WAV / AAC-ADTS so far)
+        S->>S: Fix the growing WAV header, ffmpeg → 16 kHz
+        S->>STT: Transcribe with speaker labels
+        STT-->>S: Segments
+        S->>S: Remove announcement, per-voice yes / no / none
+        S-->>App: voices[], preview decision
+        Note over S: Audio exists only in a temp dir for this call
+    end
+    App->>S: Stop → full upload → the real decision
+```
+
+The preview is display only. The decision that counts is made again on the full upload. The badge has no live preview, because it records offline.
+
 ### 2. Transcription with confidence (FR13)
 
 ```mermaid
@@ -353,6 +376,7 @@ All `/v1` routes need `Authorization: Bearer <token>`, except `register`.
 | `POST` | `/v1/profile/linkedin-pdf` | Parse a LinkedIn "Save to PDF" export in memory |
 | `POST` | `/v1/recordings` | Multipart upload. `202` accepted · `200` duplicate · `422` CRC mismatch |
 | `GET` | `/v1/recordings/:id` | Processing status and conversation id |
+| `POST` | `/v1/live/consent` | Live consent preview for a phone recording in progress (audio not stored) |
 | `GET` | `/v1/conversations` · `/:id` | Finished conversations, newest first |
 | `DELETE` | `/v1/conversations/:id` | Delete everything for that conversation |
 | `POST` | `/v1/conversations/:id/ratings` | 1–5 rating for the transcript or summary |
@@ -476,7 +500,7 @@ NetBadge/
 
 | Command | What it proves |
 |---|---|
-| `cd server && npm run check` | Type check + 64 tests: consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep |
+| `cd server && npm run check` | Type check + 71 tests: consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep |
 | `cd server && npm run eval:consent` | Consent decision against SRD criteria C1–C5 over 100 runs |
 | `cd server && npm run eval:summary` | Grounding, length, timestamps, "not enough to summarise" |
 | `cd server && npm run eval:audio` | Spoken clips through real speech-to-text into the consent decision |

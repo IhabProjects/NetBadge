@@ -1,0 +1,89 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { buildApp } from '../src/app.js';
+import { fixGrowingWav } from '../src/pipeline/audio.js';
+import { liveConsent } from '../src/pipeline/consent.js';
+import { RulesLlm } from '../src/providers/llm.js';
+import { AGREED, DECLINED, ScriptStt, UNCLEAR } from './doubles.js';
+
+describe('liveConsent (phone preview)', () => {
+  it('lists each voice with its own yes', () => {
+    const r = liveConsent(AGREED);
+    expect(r.decision).toBe('agreed');
+    expect(r.voices.length).toBeGreaterThanOrEqual(2);
+    expect(r.voices.every((v) => v.stance === 'yes')).toBe(true);
+  });
+  it('marks the voice that said no', () => {
+    const r = liveConsent(DECLINED);
+    expect(r.decision).toBe('declined');
+    expect(r.voices.some((v) => v.stance === 'no')).toBe(true);
+  });
+  it('never shows agreed for one voice', () => {
+    expect(liveConsent(UNCLEAR).decision).not.toBe('agreed');
+  });
+});
+
+describe('fixGrowingWav', () => {
+  it('rewrites placeholder sizes so ffmpeg reads a file still being recorded', () => {
+    const wav = path.join(tmpdir(), 'nb-growing.wav');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=2', '-ar', '16000', '-ac', '1', wav]);
+    const full = readFileSync(wav);
+    const cut = Buffer.from(full.subarray(0, Math.floor(full.length * 0.6)));
+    const dataAt = cut.indexOf('data');
+    cut.writeUInt32LE(0, 4);
+    cut.writeUInt32LE(0, dataAt + 4);
+    const fixed = fixGrowingWav(cut);
+    expect(fixed.readUInt32LE(dataAt + 4)).toBe(cut.length - dataAt - 8);
+    expect(fixed.readUInt32LE(4)).toBe(cut.length - 8);
+  });
+  it('passes other formats through', () => {
+    const b = Buffer.from('not a wav file at all, just some bytes to test with here....');
+    expect(fixGrowingWav(b)).toBe(b);
+  });
+});
+
+describe('POST /v1/live/consent', () => {
+  let app: FastifyInstance;
+  let audio: Buffer;
+  beforeAll(async () => {
+    app = await buildApp({ stt: new ScriptStt([AGREED, DECLINED]), llm: new RulesLlm() });
+    const wav = path.join(tmpdir(), 'nb-live.wav');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=3', wav]);
+    audio = readFileSync(wav);
+  });
+  afterAll(() => app.close());
+
+  const post = async (token: string, seq: number) => {
+    const b = '----nb' + seq;
+    const payload = Buffer.concat([
+      Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="audio"; filename="live.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${b}--\r\n`),
+    ]);
+    return app.inject({
+      method: 'POST',
+      url: `/v1/live/consent?seq=${seq}`,
+      headers: { authorization: `Bearer ${token}`, 'content-type': `multipart/form-data; boundary=${b}` },
+      payload,
+    });
+  };
+
+  it('needs a token', async () => {
+    expect((await post('nope', 0)).statusCode).toBe(401);
+  });
+
+  it('returns voices and a preview decision', async () => {
+    const { token } = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>();
+    const ok = await post(token, 0);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().decision).toBe('agreed');
+    const no = await post(token, 1);
+    expect(no.json().decision).toBe('declined');
+  });
+});

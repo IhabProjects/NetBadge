@@ -153,3 +153,26 @@ export function decideConsent(segments: Segment[], suggestion: ConsentSuggestion
   const agreementQuote = evidence.find((e) => e.speaker === firstYes?.speaker)?.quote ?? evidence[0]!.quote;
   return result('agreed', agreementQuote, speakers.length, suggestion ? 'model_and_code' : 'code', evidence);
 }
+
+/** One voice in the live preview (phone recording only). */
+export type LiveVoice = { speaker: string; stance: 'yes' | 'no' | 'none'; quote: string; t: number };
+
+/**
+ * Live preview while the phone records: who has been heard so far and what each said.
+ * Display only. The decision that counts is decideConsent on the finished upload.
+ */
+export function liveConsent(segments: Segment[]): { voices: LiveVoice[]; decision: Decision; reason: string | null; basis: string } {
+  const heard = consentWindow(segments);
+  const order = [...new Set(heard.map((s) => s.speaker))];
+  const voices = order.map((sp): LiveVoice => {
+    const own = heard.filter((s) => s.speaker === sp);
+    const no = own.find((s) => isRefusal(s.text));
+    if (no) return { speaker: sp, stance: 'no', quote: no.text, t: no.t };
+    const yes = own.find((s) => isYes(s.text));
+    if (yes) return { speaker: sp, stance: 'yes', quote: yes.text, t: yes.t };
+    const last = own[own.length - 1]!;
+    return { speaker: sp, stance: 'none', quote: last.text, t: last.t };
+  });
+  const r = decideConsent(segments, null);
+  return { voices, decision: r.decision, reason: r.reason, basis: r.basis };
+}

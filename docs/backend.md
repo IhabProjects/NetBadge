@@ -52,6 +52,7 @@ Code decides "Not enough to summarise" (<3 usable segments or <40 words). Each p
 | PUT | /v1/profile/keep-after-pilot | {keep} (FR21) |
 | POST | /v1/profile/linkedin-pdf | multipart `file`; parsed in memory, PDF not stored -> {name, headline, skills, roles, suggestedIndustries, suggestedTopics} |
 | POST | /v1/recordings | multipart: fields `clientUploadId`, `startedAt` (ms), `source` (badge/phone), `crc32` (hex) BEFORE the `audio` file part. 202 {id,status}; same clientUploadId -> 200 duplicate; CRC mismatch -> 422 (NFR7) |
+| POST | /v1/live/consent | phone only: multipart `audio` = recording so far (WAV/ADTS). -> {voices[{speaker, stance yes/no/none, quote, t}], decision, reason, basis}. Display only; audio in temp dir for one STT call; 429 while a check for that user is running |
 | GET | /v1/recordings, /v1/recordings/:id | unfinished list; {status, conversationId} |
 | GET | /v1/conversations, /:id | client `Conversation` contract, newest first, finished only |
 | DELETE | /v1/conversations/:id | audio file + all rows (FR19) |
