@@ -40,7 +40,8 @@ Open: 7-image Higgsfield retry approved (9.75 cr) but blocked by daily limit (de
 - `npm run prompts` (OpenAI TTS announcement + "Recording deleted" for badge + phone)
 - `npm run db:up` (Docker) · `npm run db:migrate` · `npm run dev` (port 8787) · `npm run seed:user -- --password <pw> --profile seed/ihab.json` (dev sign-in)
 - `npm run check` = tsc + vitest (separate netbadge_test DB)
-- Evals: `eval:consent` (FR7 C1-C5) · `eval:judge` · `eval:summary` · `eval:audio` · `eval:pilot`
+- Evals: free by default (code rules); anything calling OpenAI needs `--paid` and prints a cost estimate first. NEVER run paid evals without the user saying so. `eval:consent` · `eval:summary` · `eval:audio --paid` · `eval:agents --paid` · `eval:judge` · `eval:pilot`
+- AI spend: daily cap `AI_DAILY_BUDGET_USD` (default $1) on optional features; see README Cost control
 
 ## Commands (firmware/)
 - `pio run` · `pio run -t upload` · `pio device monitor` · `./test/host/run.sh`

@@ -9,6 +9,7 @@ import { zodTextFormat } from 'openai/helpers/zod';
 import { z } from 'zod/v4';
 
 import { config } from '../config.js';
+import { spend } from '../lib/budget.js';
 import { ANNOUNCEMENT, TAGS } from '../lib/vocab.js';
 import { consentWindow, type ConsentSuggestion } from '../pipeline/consent.js';
 import { rulesDraft, usable, type SummaryDraft } from '../pipeline/summary.js';
@@ -85,6 +86,7 @@ let openai: OpenAI | null = null;
  * callers then fall back to code rules, which are never more permissive (C1).
  */
 export async function askModel<T>(vendor: Vendor, model: string, effort: 'low' | 'medium', t: Task<T>): Promise<T | null> {
+  spend(/mini|nano|sonnet|haiku/.test(model) ? 'mini' : 'model');
   try {
     if (vendor === 'openai') {
       const res = await (openai ??= new OpenAI({ apiKey: config.OPENAI_API_KEY })).responses.parse({

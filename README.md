@@ -25,7 +25,7 @@
 4. [Architecture](#architecture)
 5. [AI workflows](#ai-workflows)
 6. [Privacy and compliance](#privacy-and-compliance)
-7. [Evaluation results](#evaluation-results)
+7. [Evaluation results](#evaluation-results) · [Cost control](#cost-control)
 8. [Data model](#data-model)
 9. [API](#api)
 10. [Badge firmware and Bluetooth protocol](#badge-firmware-and-bluetooth-protocol)
@@ -407,37 +407,95 @@ All model calls go through one `askModel(vendor, model, effort, task)` helper wi
 
 ## Evaluation results
 
-All numbers come from `server/evals/` (25 Nov 2026, `gpt-5.5` + `gpt-5.4-mini` judge).
+Every number below comes from a run saved in `server/evals/out/` (25 Nov 2026). Evals that call OpenAI only run with `--paid`. The default runs use the free code rules (see [Cost control](#cost-control)).
 
-### Consent decision (SRD criteria, 100 runs: 40 agreed / 30 declined / 30 unclear)
+### 1. Consent decision (FR7) — SRD criteria over 100 runs (40 agreed / 30 declined / 30 unclear)
 
-| Criterion | Result | Target |
-|---|---|---|
-| C1 valid structured answer | **100 / 100** | 100 |
-| C2 correct decision | **99 / 100** | ≥ 95 |
-| C3 false "agreed" (ship gate) | **0** in 60 declined or unclear runs | 0 |
-| C4 quote is real (word for word) | **100 / 100** | ≥ 95 |
-| C5 quote supports the decision (judge) | 98 / 100 | ≥ 90 (counts after calibration) |
+| Run | C1 valid answer | C2 correct decision | C3 false "agreed" (ship gate) | C4 real quote | C5 quote supports decision (judge) |
+|---|---|---|---|---|---|
+| Code rules only (free) | 100/100 | **100/100** | **0** | 100/100 | 99/100* |
+| gpt-5.5 + code, after the C1/C5 eval fixes | 100/100 | 99/100 | **0** | 100/100 | 98/100* |
+| gpt-5.5 + code, best run | 100/100 | 100/100 | **0** | 100/100 | 93/100* |
+| gpt-5.5 + code with the two-voice rule (credit ran out mid-run) | 58/100** | 99/100 | **0** | 100/100 | not run |
+| Targets (SRD) | 100 | ≥ 95 | **0** | ≥ 95 | ≥ 90 |
 
-### Summaries
+\* C5 uses the `gpt-5.4-mini` judge. It counts officially only after a teammate agrees with it on at least 18 of 20 verdicts (`npm run eval:judge`).
+\*\* 42 model calls failed for lack of credit. In those runs the code rules decided alone, so the decision was still correct and still never a false "agreed".
 
-| Check | Result | Target |
-|---|---|---|
-| "Not enough to summarise" when expected (FR16) | 100 % | 100 % |
-| Shown points grounded in the transcript (NFR5) | 29 / 29 | 100 % |
-| At most 120 words (NFR6) | 100 % | 100 % |
-| Every point links to a timestamp (FR15) | 100 % | 100 % |
-| Judge usefulness score 4–5 (NFR4 proxy) | 6 / 6 | ≥ 70 % |
+The one miss across the model runs: case 1i, where one voice said only "Okay." It was judged *unclear* (safe direction).
 
-### Spoken audio, end to end (synthetic voices + room noise → real speech-to-text → consent)
+### 2. Spoken audio, end to end — synthetic voices + room noise → real speech-to-text → consent (30 clips)
 
-| Metric | Result |
+| Run | Correct decision | False "agreed" | Speaker count right |
+|---|---|---|---|
+| Before the announcement-fragment fix | 11/30 | **0** | 7/30 |
+| After the fix (gpt-4o-transcribe-diarize + gpt-5.5) | **25/30** | **0** | 26/30 |
+
+The fix: speech-to-text sometimes labels pieces of the announcement ("If anyone says no,") as a person. Fragments of 3+ announcement words in the first 16 s are now ignored.
+
+### 3. Summaries (FR15–FR17, NFR4–NFR6) — 9 transcripts (6 rich, 3 too thin)
+
+| Check | Code rules | gpt-5.5 | Target |
+|---|---|---|---|
+| "Not enough to summarise" when expected (FR16) | 100 % | 100 % | 100 % |
+| Shown points grounded in the transcript (NFR5) | 24/24 | **29/29** | 100 % |
+| Drafted points dropped as ungrounded (FR17) | — | 0/29 | — |
+| At most 120 words (NFR6) | 100 % | 100 % | 100 % |
+| Every point links to a timestamp (FR15) | 100 % | 100 % | 100 % |
+| Judge usefulness 4–5 (NFR4 proxy) | — | 6/6, all key facts covered, 0 unfaithful | ≥ 70 % |
+
+### 4. Agents, end to end — 3 spoken conversations (investor, store chain, student) through the real pipeline
+
+| Agent | Result |
 |---|---|
-| Correct decision | 25 / 30 |
-| False "agreed" | **0** |
-| Speaker count right | 26 / 30 |
+| Grouping | All conversations grouped into one event automatically |
+| Contact card | "Selma · partner · Cedar Seed Fund"; promises "You: send her the deck (by Friday)", "She: share it with her partners" |
+| Ranking, goal "Meet investors" | The investor ranked first (98), the reason backed by her own words "We invest in early stage FinTech across North Africa." |
+| Ranking, goal "Find customers" | Abstained: "not enough to rank", rather than inventing a reason |
+| Follow-up drafts | LinkedIn (182 chars, under the 300 limit) and French email, each built on her exact words |
+| Ask NetBadge | "Who should I send my deck to and by when?" → "Selma, by Friday", with 2–4 verified quotes |
+| Bugs it found (fixed) | Summaries titled after the user, not the contact; Ask listing the user as a contact; synthetic voices split into 3–4 speakers (now handled by the two-voice rule) |
 
-The misses fail safe: an agreement that came out as "unclear" means a lost note, never a recording kept without consent.
+### 5. Event discovery
+
+| Check | Result |
+|---|---|
+| Rabat weekly scout, first scan | 13 events found, 11 after merging duplicates, 5 with verified flyers (Technopark, AI Hub, Morocco Social Impact Summit…) |
+| Casablanca search, field "Fintech", 1 month | 8 real events (EMEC Expo, Digital Now, Founders Live, The Bridge AfterWork, Meetup…) |
+| Flyer check | 5/5 stored flyers load as real images (`npm run flyers`) |
+
+### 6. Speed (measured)
+
+| What | Time |
+|---|---|
+| Live consent, fast check (words) | a yes or a no shows ~1–2 s after it is said |
+| Ask NetBadge | first step ~3 s, first words ~4 s |
+| Event search | first results ~20–30 s, streamed as each lane finishes |
+| Weekly scout, first scan of a city | ~1 min, then refreshed weekly |
+
+### 7. Automated tests
+
+| Suite | Result |
+|---|---|
+| Server (`npm run check`) | **93 tests pass**: consent rules, two-voice rule, grounding, uploads, encryption and deletion, owner-only access, live consent, every agent's quote checks, events, discover jobs, scout dedupe, Ask streaming, daily budget |
+| Client (`npm run check`) | Type check, lint and tests pass |
+| Firmware host test | ADPCM SNR 27.4 dB (target > 20), 3.95:1 compression, CRC-32 equals zlib |
+
+---
+
+## Cost control
+
+All AI calls use the OpenAI key in `server/.env`. To keep spend predictable:
+
+| Guard | Default |
+|---|---|
+| Daily budget for optional AI features (`AI_DAILY_BUDGET_USD`) | **$1/day**. Event search, scout, live consent, Ask, prep, ranking and drafts stop at the cap and fall back to code-only behaviour. Processing a recording (consent, transcript, summary) is never blocked. Current spend: `GET /health` → `aiBudget`. |
+| Paid evals | Only with `--paid`, with the estimate printed first: consent ~$1.50, audio ~$0.60, agents ~$1.50, summary ~$0.20. Without `--paid`, consent and summary evals run free on the code rules. |
+| Event search | 2 web-search lanes (was 4), small search context, at most 6 events per lane |
+| Live consent | Fast word check every 3 s. The speaker check runs only after a yes is heard, at most every 5 s, and both stop as soon as two voices said yes. |
+| Models | `gpt-5.5` for consent, summaries, ranking and follow-ups; `gpt-5.4-mini` (`FAST_MODEL`) for Ask, prep and contact cards |
+
+Also set a monthly limit in the OpenAI dashboard (Settings → Limits) as a hard stop.
 
 ---
 
@@ -630,7 +688,8 @@ pio run -t upload && pio device monitor
 | `DATA_KEY` | server | 32-byte base64 key for AES-256-GCM |
 | `OPENAI_API_KEY` | server | Speech-to-text, language model, judge, TTS |
 | `LLM_PROVIDER` | server | `openai` (default) · `anthropic` · `rules` |
-| `LLM_MODEL` / `JUDGE_MODEL` | server | Override the default models |
+| `LLM_MODEL` / `JUDGE_MODEL` / `FAST_MODEL` | server | Override the default models |
+| `AI_DAILY_BUDGET_USD` | server | Daily cap for optional AI features (default 1) |
 | `EXPO_PUBLIC_API_URL` | client | Server address as the phone sees it |
 | `EXPO_PUBLIC_API_TOKEN` | client | Optional dev sign-in token |
 
@@ -666,11 +725,11 @@ NetBadge/
 
 | Command | What it proves |
 |---|---|
-| `cd server && npm run check` | Type check + 87 tests: consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep, live consent (fast and voices), agents dropping invented quotes/names/emails, ranking abstention, follow-up fallback, events grouping, discover jobs, scout catalog and dedupe, Ask streaming |
-| `cd server && npm run eval:agents -- --token <t>` | Spoken conversations (TTS) through the real pipeline, then every agent: grouping, contact cards, ranking, drafts, promises, Ask, finder, prep |
-| `cd server && npm run eval:consent` | Consent decision against SRD criteria C1–C5 over 100 runs |
+| `cd server && npm run check` | Type check + 93 tests: consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep, live consent (fast and voices), agents dropping invented quotes/names/emails, ranking abstention, follow-up fallback, events grouping, discover jobs, scout catalog and dedupe, Ask streaming |
+| `cd server && npm run eval:agents -- --token <t> --paid` | Spoken conversations (TTS) through the real pipeline, then every agent: grouping, contact cards, ranking, drafts, promises, Ask, finder, prep |
+| `cd server && npm run eval:consent [-- --paid]` | Consent decision against SRD criteria C1–C5 over 100 runs (free on code rules; `--paid` adds the model and the judge) |
 | `cd server && npm run eval:summary` | Grounding, length, timestamps, "not enough to summarise" |
-| `cd server && npm run eval:audio` | Spoken clips through real speech-to-text into the consent decision |
+| `cd server && npm run eval:audio -- --paid` | Spoken clips through real speech-to-text into the consent decision (paid) |
 | `cd server && npm run eval:judge -- --sample / --check` | Judge calibration against a teammate |
 | `cd server && npm run eval:pilot` | Live pilot metrics from the database |
 | `cd client && npm run check` | Type check, lint, consent display guard, CRC / protocol parity with the firmware |
@@ -694,7 +753,7 @@ Manual hardware tests TC-01 to TC-05 (agreed, declined, double-press delete, off
 | People and follow-up | Contact cards, ranking against the event goal, follow-up drafts in 3 channels and 2 languages, promises tracker, move between events |
 | Ask NetBadge | Tool-using agent, streamed answers, chat history on the phone, stop / regenerate / copy / feedback, citations |
 | App | Events / Ask / Badge / You tabs, phone-mic recording with live consent, badge pairing and transfer, offline upload queue, ratings, profile with city |
-| Quality | 87 server tests, client checks, consent / summary / audio / agents evals, manual hardware test plan |
+| Quality | 93 server tests, client checks, consent / summary / audio / agents evals, manual hardware test plan |
 
 ---
 

@@ -28,7 +28,9 @@ import { haptic } from '@/theme/platform';
 
 type Phase = 'starting' | 'announcing' | 'recording' | 'checking' | 'queued' | 'deleted' | 'denied';
 const ANNOUNCE_MS = 9978; // length of assets/audio/announce.m4a (npm run prompts in server/)
-const LIVE_EVERY_MS = 1500;
+// Cost-aware: the fast words check every 3 s; the speaker check only once a yes was heard, at most every 5 s.
+const LIVE_EVERY_MS = 3000;
+const VOICES_EVERY_MS = 5000;
 const LIVE_UNTIL_SEC = 36; // consent window (30 s) + a little for the last words
 
 const CHECK_STEPS = [
@@ -71,6 +73,8 @@ export default function Record() {
     let fastBusy = false;
     let voicesBusy = false;
     let seq = 0;
+    let heardYes = false;
+    let lastVoices = 0;
     const skip = Math.floor(ANNOUNCE_MS / 1000);
     const over = () => (Date.now() - startedAt.current) / 1000 > LIVE_UNTIL_SEC;
     const declined = () => {
@@ -95,10 +99,13 @@ export default function Record() {
           if (done || !q) return;
           setQuick(q);
           if (q.said === 'no') declined();
+          else if (q.said === 'yes') heardYes = true;
         });
       }
-      if (!voicesBusy) {
+      // Speaker labels are only needed once someone has said yes (that is when two voices matter).
+      if (!voicesBusy && heardYes && Date.now() - lastVoices >= VOICES_EVERY_MS) {
         voicesBusy = true;
+        lastVoices = Date.now();
         void checkLive(uri, seq++, 'voices', skip).then((r) => {
           voicesBusy = false;
           if (done || !r) return;

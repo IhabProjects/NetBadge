@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { prisma } from './db.js';
 import { CLIENT_EVENTS, logEvent } from './events.js';
 import type { Conversation as Row } from './generated/prisma/client.js';
+import { budgetStatus, canSpend } from './lib/budget.js';
 import { decryptJson, newToken, sha256 } from './lib/crypto.js';
 import { parseLinkedInText, pdfText } from './lib/linkedin.js';
 import { GOALS, INDUSTRIES, TOPICS } from './lib/vocab.js';
@@ -67,7 +68,7 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
     req.userId = user.id;
   };
 
-  app.get('/health', async () => ({ ok: true, stt: deps.stt.name, llm: deps.llm.name }));
+  app.get('/health', async () => ({ ok: true, stt: deps.stt.name, llm: deps.llm.name, aiBudget: budgetStatus() }));
 
   /** Creates an account and returns its token once. The app keeps it in secure storage. */
   app.post('/v1/auth/register', async (_req, reply) => {
@@ -125,6 +126,8 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
       const skip = Math.min(20, Math.max(0, Number(q.skip ?? 0) || 0));
       const key = `${req.userId}:${mode}`;
       if (liveBusy.has(key)) return reply.code(429).send({ error: 'busy' });
+      // Live preview is optional: it stops at the daily budget (the full check after Stop always runs).
+      if (!canSpend(mode === 'fast' ? 'transcribe_quick' : 'transcribe')) return reply.code(429).send({ error: 'budget' });
       const file = await req.file();
       if (!file) return reply.code(400).send({ error: 'audio_required' });
       const data = await file.toBuffer();

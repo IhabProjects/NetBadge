@@ -209,7 +209,7 @@ describe('discover job (rules mode: no web search)', () => {
       await new Promise((x) => setTimeout(x, 20));
     }
     expect(r.done).toBe(true);
-    expect(r.lanes).toHaveLength(4);
+    expect(r.lanes).toHaveLength(2);
     expect(r.events).toEqual([]);
     const other = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>().token;
     expect((await app.inject({ method: 'GET', url: `/v1/events/discover/${job}`, headers: { authorization: `Bearer ${other}` } })).statusCode).toBe(404);

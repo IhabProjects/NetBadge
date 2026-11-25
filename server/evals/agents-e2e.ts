@@ -15,6 +15,7 @@ import OpenAI from 'openai';
 
 import { config } from '../src/config.js';
 import { OUT } from './lib/judge.js';
+import { requirePaid } from './lib/paid.js';
 
 const arg = (k: string) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -24,6 +25,7 @@ const SERVER = arg('server') ?? `http://localhost:${config.PORT}`;
 const TOKEN = arg('token');
 if (!TOKEN) throw new Error('--token <test account token> is required (npm run seed:user -- --password <t>)');
 const H = { authorization: `Bearer ${TOKEN}` };
+requirePaid('Agent end-to-end run: TTS voices, transcription and every agent', '~$1.50');
 
 type Line = [voice: string, text: string];
 const ME = 'cedar';

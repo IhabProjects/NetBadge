@@ -8,6 +8,7 @@ import OpenAI from 'openai';
 import type { TranscriptionDiarized, TranscriptionVerbose } from 'openai/resources/audio/transcriptions';
 
 import { config } from '../config.js';
+import { spend } from '../lib/budget.js';
 import type { Segment } from '../types.js';
 
 export type SttPurpose = 'consent' | 'full';
@@ -76,11 +77,13 @@ export class OpenAiStt implements Stt {
 
   /** ~1-2 s for a short clip: words only, used to show a yes/no as soon as it is said. */
   async quick(file: string): Promise<string> {
+    spend('transcribe_quick');
     const r = (await this.client.audio.transcriptions.create({ file: createReadStream(file), model: 'gpt-4o-mini-transcribe', response_format: 'text', language: 'en' })) as unknown as string;
     return String(r).trim();
   }
 
   async transcribe(file: string, ctx: { purpose: SttPurpose }): Promise<Segment[]> {
+    spend('transcribe', ctx.purpose === 'full' ? 2 : 1);
     if (ctx.purpose === 'consent') {
       const d = await this.diarize(file);
       return mergeConfidence(d.segments, []);

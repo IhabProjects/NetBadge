@@ -16,13 +16,16 @@ import path from 'node:path';
 import { consentWindow, decideConsent, norm } from '../src/pipeline/consent.js';
 import { makeLlm } from '../src/providers/llm.js';
 import { consentCases, RUNS } from './lib/data.js';
+import { paid } from './lib/paid.js';
 import { judgeAvailable, judgeCalibrated, judgeQuote, OUT } from './lib/judge.js';
 
 const arg = (k: string) => {
   const i = process.argv.indexOf(`--${k}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
-const provider = arg('provider') ?? process.env.LLM_PROVIDER ?? 'openai';
+// Free by default: code rules only, no judge. --paid uses the model (about $1.50 with the judge).
+const provider = paid ? (arg('provider') ?? process.env.LLM_PROVIDER ?? 'openai') : 'rules';
+if (paid) console.log('Paid run: consent eval with the model and the judge (estimated ~$1.50 for 100 runs).');
 const times = Number(arg('x') ?? 1);
 const llm = makeLlm(provider);
 const cases = consentCases();
@@ -63,7 +66,7 @@ for (let x = 0; x < times; x++) {
   }
 }
 
-const canJudge = judgeAvailable();
+const canJudge = paid && judgeAvailable();
 if (canJudge) {
   for (let i = 0; i < runs.length; i += 8) {
     await Promise.all(runs.slice(i, i + 8).map(async (r) => void (r.c5 = await judgeQuote(r.decision, r.quotes, r.speakersHeard))));
@@ -88,7 +91,7 @@ const lines = [
   `C3 no false agreed    ${C3fail} false agreed in ${notAgreed.length} declined/unclear runs  need 0  ${C3fail === 0 ? 'PASS' : 'FAIL  -> FR7 does not ship'}`,
   `C4 real quote         ${per100(C4)}/100  need 95   ${per100(C4) >= 95 ? 'PASS' : 'FAIL'}`,
   !canJudge
-    ? 'C5 quote supports     not run: no judge credentials (OPENAI_API_KEY)'
+    ? 'C5 quote supports     not run (free mode; add --paid for the judge)'
     : `C5 quote supports     ${judged.length ? Math.round((C5 / judged.length) * 100) : 0}/100  need 90   ${!cal.ok ? 'NOT COUNTED (judge not calibrated: npm run eval:judge -- --sample)' : (C5 / judged.length) * 100 >= 90 ? 'PASS' : 'FAIL'}${judged.length < n ? `  (${n - judged.length} judge errors)` : ''}`,
 ];
 const misses = [...new Set(runs.filter((r) => r.decision !== r.expected).map((r) => `${r.id}: expected ${r.expected}, got ${r.decision} (${r.basis})`))];

@@ -8,11 +8,13 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { judgeQuote, OUT } from './lib/judge.js';
+import { requirePaid } from './lib/paid.js';
 
 const csv = path.join(OUT, 'judge-sample.csv');
 const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
 if (process.argv.includes('--sample')) {
+  requirePaid('Judge calibration sample: 20 judge calls', '~$0.05');
   const latest = readdirSync(OUT).filter((f) => f.startsWith('consent-')).sort().pop();
   if (!latest) throw new Error('Run npm run eval:consent first.');
   const { runs } = JSON.parse(readFileSync(path.join(OUT, latest), 'utf8')) as { runs: { id: string; decision: string; quote: string; quotes?: string[]; speakersHeard?: number }[] };

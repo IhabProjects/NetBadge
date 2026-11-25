@@ -8,6 +8,7 @@ import OpenAI from 'openai';
 import { z } from 'zod/v4';
 
 import { config } from '../config.js';
+import { canSpend, spend } from '../lib/budget.js';
 import { prisma } from '../db.js';
 import { decryptJson } from '../lib/crypto.js';
 import { norm } from '../pipeline/consent.js';
@@ -108,15 +109,16 @@ export async function ask(b: Brain, userId: string, question: string, history: T
   const t = tools(userId, data);
   if (data.convs.length === 0) return { answer: 'You have no recorded conversations yet.', citations: [], steps: [] };
 
-  if (b.vendor === 'openai' && config.OPENAI_API_KEY) {
+  if (b.vendor === 'openai' && config.OPENAI_API_KEY && canSpend('mini', 3)) {
     try {
       const ai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const input: any[] = [...history.slice(-6).map((h) => ({ role: h.role, content: h.content })), { role: 'user', content: question }];
       const steps: string[] = [];
       for (let i = 0; i < 6; i++) {
+        spend('mini');
         const res = await ai.responses.create({
-          model: b.model,
+          model: b.fast,
           instructions: SYSTEM,
           input,
           tools: FN_TOOLS,
@@ -212,16 +214,17 @@ export async function askStream(b: Brain, userId: string, question: string, hist
   const system = SYSTEM_BASE + (me.name ? `\nThe user is ${me.name}${me.headline ? ` (${me.headline})` : ''}. Lines labelled "me (the user)" are the user's own words: never describe the user as one of their contacts.` : '');
   const t = tools(userId, data);
 
-  if (b.vendor === 'openai' && config.OPENAI_API_KEY) {
+  if (b.vendor === 'openai' && config.OPENAI_API_KEY && canSpend('mini', 3)) {
     const ai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const input: any[] = [...history.slice(-8).map((h) => ({ role: h.role, content: h.content })), { role: 'user', content: question }];
     const steps: string[] = [];
     for (let round = 0; round < 6; round++) {
       if (signal.aborted) return;
+      spend('mini');
       const stream = await ai.responses.create(
         {
-          model: b.model,
+          model: b.fast,
           instructions: system,
           input,
           tools: FN_TOOLS,

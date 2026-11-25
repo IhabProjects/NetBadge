@@ -7,10 +7,10 @@ Automated checks run on every change; manual tests TC-01..TC-05 run on the real 
 | Command | What it proves |
 |---|---|
 | `cd server && npm run check` | 65 tests: consent rules (FR7), grounding (FR15-17), upload CRC + idempotent resume (FR11, NFR7), audio deleted (FR8, FR20), FR9 shape, owner-only access (NFR9), delete (FR19), content-free events (FR22), NFR12 sweep |
-| `cd server && npm run eval:consent` | FR7 SRD criteria C1-C5 over 100 runs (40/30/30). C3 = 0 false agreed is the ship gate |
+| `cd server && npm run eval:consent` (free; `-- --paid` for model + judge) | FR7 SRD criteria C1-C5 over 100 runs (40/30/30). C3 = 0 false agreed is the ship gate |
 | `cd server && npm run eval:judge -- --sample / --check` | C5 judge calibration: a teammate labels 20 verdicts, judge counts only at >= 18/20 |
 | `cd server && npm run eval:summary` | FR15, FR16, FR17, NFR5, NFR6 by code; NFR4 proxy by the calibrated judge |
-| `cd server && npm run eval:audio` | spoken clips (announcement + voices + room noise) -> real STT -> consent. Catches what text evals cannot (diarization, announcement fragments) |
+| `cd server && npm run eval:audio -- --paid` | spoken clips (announcement + voices + room noise) -> real STT -> consent. Catches what text evals cannot (diarization, announcement fragments) |
 | `cd server && npm run eval:pilot` | NFR1, NFR3, NFR4, NFR7, NFR11, NFR12, R5 from the live database during and after the pilot |
 | `cd client && npm run check` | typecheck, lint, FR7 display guard, CRC/base64/protocol parity with firmware |
 | `cd firmware && ./test/host/run.sh` | badge encoder: ADPCM quality (SNR > 20 dB), WAV header, CRC-32 equals zlib |

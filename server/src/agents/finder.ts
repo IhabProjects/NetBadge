@@ -10,6 +10,7 @@ import { zodTextFormat } from 'openai/helpers/zod';
 import { z } from 'zod/v4';
 
 import { config } from '../config.js';
+import { canSpend, spend } from '../lib/budget.js';
 import { GOALS, TOPICS } from '../lib/vocab.js';
 import { think, type Brain } from './brain.js';
 
@@ -155,14 +156,15 @@ export async function findEvent(b: Brain, input: FindInput): Promise<EventCandid
     .filter(Boolean)
     .join('\n');
 
-  if (b.vendor === 'openai' && config.OPENAI_API_KEY) {
+  if (b.vendor === 'openai' && config.OPENAI_API_KEY && canSpend('web_search')) {
+    spend('web_search');
     try {
       const ai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
       const res = await ai.responses.parse({
         model: b.model,
         instructions: SYSTEM,
         input: clues,
-        tools: [{ type: 'web_search', search_context_size: 'medium', user_location: { type: 'approximate', country: 'MA', city: input.city || undefined, timezone: input.tz || 'Africa/Casablanca' } }],
+        tools: [{ type: 'web_search', search_context_size: 'low', user_location: { type: 'approximate', country: 'MA', city: input.city || undefined, timezone: input.tz || 'Africa/Casablanca' } }],
         reasoning: { effort: 'low' },
         max_output_tokens: 8000,
         text: { format: zodTextFormat(Schema, 'events') },
@@ -233,10 +235,8 @@ export async function pageImage(url: string): Promise<string> {
 
 /** Search lanes run in parallel so the first results arrive early. */
 export const LANES = [
-  { id: 'community', label: 'Luma & Meetup', hint: 'Prefer lu.ma and meetup.com community events, startup meetups and founder nights.' },
-  { id: 'ticketing', label: 'Eventbrite & ticketing', hint: 'Prefer Eventbrite and other ticketing pages for business, tech and startup events.' },
-  { id: 'ecosystem', label: 'Incubators & universities', hint: 'Prefer incubators, accelerators, universities, chambers of commerce, embassies and startup programmes.' },
-  { id: 'social', label: 'LinkedIn & organizers', hint: 'Prefer LinkedIn events, organizer websites, conference sites and local tech news.' },
+  { id: 'platforms', label: 'Luma, Meetup & Eventbrite', hint: 'Prefer lu.ma, meetup.com and Eventbrite pages: startup meetups, founder nights, business and tech events.' },
+  { id: 'ecosystem', label: 'Incubators, universities & LinkedIn', hint: 'Prefer incubators, accelerators, universities, chambers of commerce, LinkedIn events, organizer websites and local tech news.' },
 ] as const;
 export type LaneId = (typeof LANES)[number]['id'];
 
@@ -244,7 +244,8 @@ const LaneSchema = z.object({ events: z.array(Candidate.extend({ organizer: z.st
 
 /** One lane: up to 5 events, flyers attached. Skips titles/URLs already found. */
 export async function discoverLane(b: Brain, input: DiscoverInput, lane: (typeof LANES)[number], exclude: string[]): Promise<Discovered[]> {
-  if (b.vendor !== 'openai' || !config.OPENAI_API_KEY) return [];
+  if (b.vendor !== 'openai' || !config.OPENAI_API_KEY || !canSpend('web_search')) return [];
+  spend('web_search');
   const tz = input.tz || 'Africa/Casablanca';
   const fmt = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { timeZone: tz, dateStyle: 'full' });
   const clues = [
@@ -261,9 +262,9 @@ export async function discoverLane(b: Brain, input: DiscoverInput, lane: (typeof
     const ai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
     const res = await ai.responses.parse({
       model: b.model,
-      instructions: DISCOVER_SYSTEM.replace('Return up to 12', 'Return up to 5'),
+      instructions: DISCOVER_SYSTEM.replace('Return up to 12', 'Return up to 6'),
       input: clues,
-      tools: [{ type: 'web_search', search_context_size: 'medium', user_location: { type: 'approximate', city: input.city || undefined, timezone: tz } }],
+      tools: [{ type: 'web_search', search_context_size: 'low', user_location: { type: 'approximate', city: input.city || undefined, timezone: tz } }],
       reasoning: { effort: 'low' },
       max_output_tokens: 8000,
       text: { format: zodTextFormat(LaneSchema, 'events') },

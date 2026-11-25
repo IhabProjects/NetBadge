@@ -4,6 +4,7 @@
  * and with no model (LLM_PROVIDER=rules) or on any failure the agents fall back to safe code paths.
  */
 import { config } from '../config.js';
+import { canSpend } from '../lib/budget.js';
 import { askModel, type Llm, type Vendor } from '../providers/llm.js';
 import { locate, usable } from '../pipeline/summary.js';
 import type { Segment } from '../types.js';
@@ -24,7 +25,7 @@ const MODELS: Record<Vendor, { model: string; fast: string }> = {
 export function brainFor(llm: Llm): Brain {
   const vendor = llm.name === 'openai' || llm.name === 'anthropic' ? (llm.name as Vendor) : null;
   if (!vendor) return { vendor: null, model: '', fast: '' };
-  return { vendor, model: config.LLM_MODEL ?? MODELS[vendor].model, fast: MODELS[vendor].fast };
+  return { vendor, model: config.LLM_MODEL ?? MODELS[vendor].model, fast: vendor === 'openai' ? config.FAST_MODEL : MODELS[vendor].fast };
 }
 
 type Task<T> = Parameters<typeof askModel<T>>[3];
@@ -33,6 +34,8 @@ type Task<T> = Parameters<typeof askModel<T>>[3];
 export async function think<T>(b: Brain, task: Task<T>, opts: { fast?: boolean; effort?: 'low' | 'medium' } = {}): Promise<T | null> {
   if (b.fake) return (b.fake(task.name, task.user) as T) ?? null;
   if (!b.vendor) return null;
+  // Optional agent work stops at the daily budget; callers fall back to code-only behaviour.
+  if (!canSpend(opts.fast ? 'mini' : 'model')) return null;
   return askModel(b.vendor, opts.fast ? b.fast : b.model, opts.effort ?? 'medium', task);
 }
 

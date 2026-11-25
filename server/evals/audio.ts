@@ -14,6 +14,7 @@ import path from 'node:path';
 import { config } from '../src/config.js';
 import { CONSENT_WINDOW_SEC, consentWindow, decideConsent } from '../src/pipeline/consent.js';
 import { makeLlm } from '../src/providers/llm.js';
+import { requirePaid } from './lib/paid.js';
 import { OpenAiStt } from '../src/providers/stt.js';
 import { consentCases } from './lib/data.js';
 import { OUT } from './lib/judge.js';
@@ -55,6 +56,7 @@ if (!config.OPENAI_API_KEY) {
   process.exit(0);
 }
 
+requirePaid('Spoken-audio eval: 30 clips through speech-to-text and the consent model', '~$0.60');
 const stt = new OpenAiStt(config.OPENAI_API_KEY);
 const llm = makeLlm();
 const rows = [];

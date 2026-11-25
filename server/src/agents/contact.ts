@@ -45,7 +45,7 @@ export const emptyContact = (): Contact => ({ me: '', name: '', role: '', compan
 /** Builds a grounded contact card, or null when there is no model or nothing usable came back. */
 export async function contactCard(b: Brain, transcript: Segment[], me: UserHint): Promise<Contact | null> {
   if (usable(transcript).length < 2) return null;
-  const d = await think(b, { system: system(me), user: transcriptLines(transcript), schema: Schema, name: 'contact', maxTokens: 4000 });
+  const d = await think(b, { system: system(me), user: transcriptLines(transcript), schema: Schema, name: 'contact', maxTokens: 4000 }, { fast: true });
   if (!d) return null;
   const speakers = new Set(usable(transcript).map((s) => s.speaker));
   const meLabel = speakers.has(d.me) ? d.me : '';

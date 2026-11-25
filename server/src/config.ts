@@ -15,6 +15,10 @@ const Env = z.object({
   LLM_MODEL: z.string().optional(),
   /** Judge for evals (C5, summary quality). Same vendor as LLM_PROVIDER (openai when rules). Defaults: gpt-5.4-mini / claude-sonnet-5-5. */
   JUDGE_MODEL: z.string().optional(),
+  /** Daily cap (USD, estimated) for optional AI features. Recording processing is never capped. */
+  AI_DAILY_BUDGET_USD: z.coerce.number().min(0).default(1),
+  /** Model for light agent work (Ask, prep, contact cards). */
+  FAST_MODEL: z.string().default('gpt-5.4-mini'),
 });
 
 export const config = Env.parse(process.env);

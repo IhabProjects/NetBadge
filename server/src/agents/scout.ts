@@ -5,6 +5,7 @@
  * user searches for anything. Public event data only; no user data goes into the catalog.
  */
 import { prisma } from '../db.js';
+import { canSpend } from '../lib/budget.js';
 import type { UserProfile } from './library.js';
 import type { Brain } from './brain.js';
 import { discoverLane, LANES } from './finder.js';
@@ -22,7 +23,7 @@ const running = new Set<string>();
 /** Scans one city now (unless a scan is already running). Resolves when all lanes are done. */
 export async function scanCity(b: Brain, city: string, opts: { tz?: string; fields?: string[] } = {}): Promise<number> {
   const key = cityKey(city);
-  if (!key || running.has(key) || !b.vendor) return 0;
+  if (!key || running.has(key) || !b.vendor || !canSpend('web_search', LANES.length)) return 0;
   running.add(key);
   await prisma.cityScan.upsert({ where: { city: key }, create: { city: key, status: 'scanning', startedAt: new Date() }, update: { status: 'scanning', startedAt: new Date() } });
   let found = 0;
