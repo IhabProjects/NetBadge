@@ -3,7 +3,7 @@
 | Phase | What | Credits cap | Status |
 |---|---|---|---|
 | 0 | Prep: CLAUDE.md, plan, credits ledger, brand brief, open decisions | 0 | done |
-| 1 | Brand identity (Higgsfield brand-asset-creation): palette -> 3 vector logos -> typography | 60 | not started |
+| 1 | Brand identity (Higgsfield brand-asset-creation): palette -> 3 vector logos -> typography | 60 | done (7.5 spent) |
 | 2 | Product visuals: NBeta render (<=2), UI direction board (5 screens), tokens.json | 40 | not started |
 | 3 | Build plan: stack, layout, milestones, verifications | 0 | not started |
 | 4 | Execute: 4.1 consent agent, 4.2 pipeline, 4.3 screens, 4.4 offline queue, 4.5 TC-01..05 | — | not started |

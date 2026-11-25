@@ -4,7 +4,7 @@ Consent-first networking badge (hardware prototype: NBeta) + mobile app.
 Master prompt: ~/Downloads/NetBadge_ClaudeCode_Prompt.md. Plan: docs/plan.md.
 
 ## Status
-Phase 0 done (see docs/phase-0.md). Next: Phase 1 brand identity, waiting for "go".
+Phase 1 done (see docs/phase-1.md, 7.5 credits). Next: Phase 2 product visuals, waiting for "go".
 
 ## Key files
 - docs/context.md — PRD + SRD source. Read once; do not reread. Use summaries below.
