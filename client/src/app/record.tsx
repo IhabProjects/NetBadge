@@ -2,9 +2,9 @@ import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, 
 import { File } from 'expo-file-system';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
-import { Check } from 'lucide-react-native';
+import { Check, MicOff, ShieldCheck, Smartphone, Square, Trash2, UploadCloud, Volume2, WifiOff } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, BackHandler, Pressable, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   FadeIn,
@@ -15,19 +15,22 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, Card, Logo, T } from '@/components/ui';
+import { Button, Card, ListGroup, ListRow, T } from '@/components/ui';
 import { ANNOUNCEMENT } from '@/data/announcement';
 import { api } from '@/data/api';
 import { offset } from '@/data/format';
 import { useStore } from '@/data/store';
 import { enqueue, fileCrc, inbox, whenDecided } from '@/data/uploads';
-import { color, layout, radius, space } from '@/theme';
+import { color, font, layout, radius, space } from '@/theme';
 import { haptic } from '@/theme/platform';
 
 type Phase = 'starting' | 'announcing' | 'recording' | 'checking' | 'queued' | 'deleted' | 'denied';
-/** Length of assets/audio/announce.m4a (firmware/tools/make_prompts.sh). */
 const ANNOUNCE_MS = 9978; // length of assets/audio/announce.m4a (npm run prompts in server/)
-const CHECK_STEPS = ['Saved on the phone', 'Uploaded', 'Checking that everyone said yes'];
+const CHECK_STEPS = [
+  { title: 'Saved on the phone', hint: 'Kept until the server confirms it arrived', Icon: Smartphone },
+  { title: 'Uploaded', hint: 'Sent encrypted to the NetBadge server', Icon: UploadCloud },
+  { title: 'Everyone said yes?', hint: 'Listening for a yes from every voice', Icon: ShieldCheck },
+];
 
 /**
  * Phone microphone recording: the "virtual badge" (PRD R2). Same announcement, same double-press-style
@@ -38,13 +41,32 @@ export default function Record() {
   useKeepAwake();
   const insets = useSafeAreaInsets();
   const { showToast, kickUploads, online, refresh, processing } = useStore();
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const announce = useAudioPlayer(require('../../assets/audio/announce.m4a'));
   const deleted = useAudioPlayer(require('../../assets/audio/deleted.m4a'));
   const [phase, setPhase] = useState<Phase>('starting');
   const [sec, setSec] = useState(0);
   const [step, setStep] = useState(0);
   const startedAt = useRef(0);
+  const left = useRef(false); // closed during checking: do not navigate when the result arrives
+  const [level, setLevel] = useState<number[]>(() => Array(BARS).fill(0));
+  const [wait, setWait] = useState(0);
+
+  // Rolling mic level (dBFS -60..0 -> 0..1).
+  useEffect(() => {
+    if (phase !== 'announcing' && phase !== 'recording') return;
+    const t = setInterval(() => {
+      const v = Math.max(0, Math.min(1, ((recorder.getStatus().metering ?? -160) + 60) / 60));
+      setLevel((l) => [...l.slice(1), v]);
+    }, 120);
+    return () => clearInterval(t);
+  }, [phase, recorder]);
+
+  useEffect(() => {
+    if (phase !== 'checking') return;
+    const t = setInterval(() => setWait((w) => w + 1), 1000);
+    return () => clearInterval(t);
+  }, [phase]);
 
   // Start: permission, then record and play the announcement into the recording (FR3).
   useEffect(() => {
@@ -125,10 +147,10 @@ export default function Record() {
       }
       setStep(3);
       await refresh();
-      router.replace(`/consent/${id}`);
+      if (!left.current) router.replace(`/consent/${id}`);
     } catch {
       showToast({ message: 'Could not save the recording. Nothing was kept.' });
-      router.back();
+      if (!left.current) router.back();
     }
   };
 
@@ -155,66 +177,108 @@ export default function Record() {
   };
 
   const live = phase === 'announcing' || phase === 'recording';
+  const close = () => {
+    left.current = true;
+    router.back();
+  };
 
   return (
-    <View style={[s.root, { paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.lg }]}>
-      <View style={s.top}>
-        <Logo size={22} />
+    <View style={[s.root, { paddingTop: insets.top + space.sm, paddingBottom: insets.bottom + space.md }]}>
+      <View style={s.header}>
+        <View style={{ flex: 1 }}>
+          <T variant="meta">{live ? 'Phone recording' : phase === 'checking' ? 'After recording' : 'NetBadge'}</T>
+          <T variant="heading">
+            {phase === 'announcing' ? 'Playing the announcement' : live ? (sec < 30 ? 'Waiting for everyone’s yes' : 'In conversation') : phase === 'checking' ? 'Checking consent' : ' '}
+          </T>
+        </View>
         {live ? <LivePill /> : null}
+        {phase === 'checking' ? <Button kind="text" label="Close" onPress={close} /> : null}
       </View>
 
       {phase === 'starting' ? (
         <View style={s.center}>
           <ActivityIndicator color={color.accent} />
+          <T variant="meta">Starting the microphone…</T>
         </View>
       ) : phase === 'denied' ? (
         <Animated.View entering={FadeIn} style={s.center}>
+          <View style={s.bigIcon}>
+            <MicOff size={28} strokeWidth={1.75} color={color.ink} />
+          </View>
           <T variant="title">Microphone is off</T>
           <T variant="meta" style={{ textAlign: 'center' }}>
             Allow the microphone in Settings to record with the phone.
           </T>
-          <Button label="Close" onPress={() => router.back()} style={{ marginTop: space.lg }} />
+          <Button label="Close" onPress={() => router.back()} style={s.wide} />
         </Animated.View>
       ) : phase === 'deleted' ? (
         <Animated.View entering={FadeIn} style={s.center}>
+          <View style={s.bigIcon}>
+            <Trash2 size={28} strokeWidth={1.75} color={color.ink} />
+          </View>
           <T variant="title">Recording deleted</T>
           <T variant="meta">Nothing was saved or uploaded.</T>
         </Animated.View>
       ) : phase === 'queued' ? (
-        <Animated.View entering={FadeIn} style={s.center}>
-          <T variant="title">Saved on the phone</T>
-          <T variant="meta" style={{ textAlign: 'center' }}>
-            It uploads and is checked for everyone’s yes when you are online. It appears on the home screen then.
-          </T>
-          <Button label="Done" onPress={() => router.back()} style={{ marginTop: space.lg }} />
+        <Animated.View entering={FadeIn} style={{ flex: 1 }}>
+          <ListGroup header="Saved on this phone" footer="It uploads and is checked for everyone’s yes as soon as you are online. The result appears on Conversations.">
+            <ListRow icon={<Smartphone size={20} strokeWidth={1.75} color={color.ink} />} title="Recording" value={offset(sec)} />
+            <ListRow icon={<WifiOff size={20} strokeWidth={1.75} color={color.ink} />} title="Waiting for internet" subtitle="Kept encrypted on the phone until it uploads" />
+          </ListGroup>
+          <View style={{ flex: 1 }} />
+          <Button label="Done" onPress={() => router.back()} />
         </Animated.View>
       ) : phase === 'checking' ? (
-        <Animated.View entering={FadeIn} style={s.center}>
-          <T variant="title" style={{ marginBottom: space.xl }}>
-            Did everyone agree?
-          </T>
-          <View style={{ gap: space.lg, alignSelf: 'stretch', paddingHorizontal: space.xl }}>
-            {CHECK_STEPS.map((label, i) => (
-              <View key={label} style={s.stepRow}>
-                <View style={s.stepIcon}>
-                  {i < step ? (
-                    <Check size={18} strokeWidth={2.5} color={color.accent} />
+        <Animated.View entering={FadeIn} style={{ flex: 1 }}>
+          <Card style={s.summary}>
+            <View style={s.summaryCol}>
+              <T variant="caption">Length</T>
+              <T style={s.summaryValue}>{offset(sec)}</T>
+            </View>
+            <View style={s.vsep} />
+            <View style={s.summaryCol}>
+              <T variant="caption">Source</T>
+              <T style={s.summaryValue}>Phone</T>
+            </View>
+            <View style={s.vsep} />
+            <View style={s.summaryCol}>
+              <T variant="caption">Checking</T>
+              <T style={s.summaryValue}>{`${wait}s`}</T>
+            </View>
+          </Card>
+
+          <ListGroup
+            header="Progress"
+            footer="Kept only if every voice said yes in the first 30 seconds. If not, the audio is deleted and only the time is shown."
+          >
+            {CHECK_STEPS.map((st, i) => (
+              <ListRow
+                key={st.title}
+                icon={
+                  i < step ? (
+                    <Check size={20} strokeWidth={2.25} color={color.accent} />
                   ) : i === step ? (
                     <ActivityIndicator size="small" color={color.accent} />
                   ) : (
-                    <View style={s.stepDot} />
-                  )}
-                </View>
-                <T variant="body" color={i <= step ? color.ink : color.secondary}>
-                  {label}
-                </T>
-              </View>
+                    <st.Icon size={20} strokeWidth={1.75} color={color.slate} />
+                  )
+                }
+                title={st.title}
+                subtitle={st.hint}
+                value={i < step ? 'Done' : i === step ? 'Now' : undefined}
+              />
             ))}
-          </View>
+          </ListGroup>
+
+          <View style={{ flex: 1 }} />
+          <T variant="caption" style={{ textAlign: 'center', marginBottom: space.sm }}>
+            Usually under a minute. You can close this: checking continues and the result appears on Conversations.
+          </T>
+          <Button kind="secondary" label="Continue in the background" onPress={close} />
         </Animated.View>
       ) : (
         <>
-          <View style={s.timerWrap}>
+          <Card style={s.hero}>
             <T
               variant="display"
               style={s.timer}
@@ -223,11 +287,15 @@ export default function Record() {
             >
               {offset(sec)}
             </T>
-            <T variant="meta">{phase === 'announcing' ? 'Playing the announcement…' : 'Listening for everyone’s yes'}</T>
-          </View>
+            <Meter level={level} />
+            <Stages sec={sec} announcing={phase === 'announcing'} />
+          </Card>
 
           <Card style={{ gap: space.sm }}>
-            <T variant="meta">{phase === 'announcing' ? 'Now playing' : 'Announcement played'}</T>
+            <View style={s.rowCenter}>
+              <Volume2 size={16} strokeWidth={1.75} color={color.secondary} />
+              <T variant="meta">{phase === 'announcing' ? 'Playing the announcement' : 'Announcement played'}</T>
+            </View>
             <T variant="body">{ANNOUNCEMENT}</T>
             {phase === 'announcing' ? <AnnounceProgress /> : null}
           </Card>
@@ -235,23 +303,59 @@ export default function Record() {
           <View style={{ flex: 1 }} />
 
           <View style={s.controls}>
-            <Pressable
+            <Button
+              label="Stop and check"
+              icon={<Square size={16} strokeWidth={0} fill={color.onAccent} />}
               onPress={() => void stop()}
-              accessibilityRole="button"
-              accessibilityLabel="Stop recording"
-              accessibilityHint="Stops and checks that everyone agreed"
-              style={({ pressed }) => [s.stopOuter, pressed && { transform: [{ scale: 0.96 }] }]}
-            >
-              <View style={s.stopInner} />
-            </Pressable>
-            <T variant="label">Stop</T>
-            <Button kind="text" label="Stop and delete" onPress={() => void deleteNow()} />
+              style={s.stopBtn}
+            />
+            <Button
+              kind="secondary"
+              label="Someone said no: delete"
+              icon={<Trash2 size={18} strokeWidth={1.75} color={color.ink} />}
+              onPress={() => void deleteNow()}
+            />
             <T variant="caption" style={{ textAlign: 'center' }}>
-              Anyone says no? Stop and delete. On the badge: double press.
+              On the badge: press once to stop, double press to delete.
             </T>
           </View>
         </>
       )}
+    </View>
+  );
+}
+
+const BARS = 32;
+
+/** Live input level: proof the microphone hears the room. */
+function Meter({ level }: { level: number[] }) {
+  return (
+    <View style={s.meter} accessible accessibilityLabel="Microphone level">
+      {level.map((v, i) => (
+        <View key={i} style={[s.bar, { height: 4 + v * 36, opacity: 0.35 + v * 0.65 }]} />
+      ))}
+    </View>
+  );
+}
+
+/** Where the recording is: announcement, consent window (first 30 s), conversation. */
+function Stages({ sec, announcing }: { sec: number; announcing: boolean }) {
+  const consentEnd = 30;
+  const items = [
+    { label: 'Announcement', state: announcing ? 'now' : 'done' },
+    { label: 'Everyone says yes', state: announcing ? 'next' : sec < consentEnd ? 'now' : 'done' },
+    { label: 'Conversation', state: sec < consentEnd ? 'next' : 'now' },
+  ] as const;
+  return (
+    <View style={s.stages}>
+      {items.map((it) => (
+        <View key={it.label} style={{ flex: 1, gap: space.xs }}>
+          <View style={[s.stageBar, it.state !== 'next' && { backgroundColor: color.accent }, it.state === 'now' && { opacity: 0.55 }]} />
+          <T variant="caption" color={it.state === 'next' ? color.secondary : color.ink} numberOfLines={1}>
+            {it.label}
+          </T>
+        </View>
+      ))}
     </View>
   );
 }
@@ -284,8 +388,8 @@ function AnnounceProgress() {
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.bg, paddingHorizontal: layout.screenPaddingX, gap: space.xl },
-  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: 40 },
+  root: { flex: 1, backgroundColor: color.bg, paddingHorizontal: layout.screenPaddingX, gap: space.lg },
+  header: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52 },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -298,23 +402,22 @@ const s = StyleSheet.create({
     borderColor: color.borderSubtle,
   },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: color.agreed },
-  timerWrap: { alignItems: 'center', gap: space.xs, marginTop: space.xl },
+  hero: { alignItems: 'center', gap: space.lg, paddingVertical: space.xl },
   timer: { fontSize: 64, lineHeight: 72, fontVariant: ['tabular-nums'] },
+  meter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, height: 40, alignSelf: 'stretch' },
+  bar: { width: 4, borderRadius: 2, backgroundColor: color.accent },
+  stages: { flexDirection: 'row', gap: space.sm, alignSelf: 'stretch' },
+  stageBar: { height: 4, borderRadius: 2, backgroundColor: color.borderSubtle },
+  rowCenter: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   track: { height: 3, borderRadius: 2, backgroundColor: color.borderSubtle, overflow: 'hidden', marginTop: space.xs },
   fill: { height: 3, backgroundColor: color.accent },
-  controls: { alignItems: 'center', gap: space.sm },
-  stopOuter: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    borderWidth: 3,
-    borderColor: color.ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stopInner: { width: 28, height: 28, borderRadius: 6, backgroundColor: color.ink },
+  controls: { gap: space.sm },
+  stopBtn: { height: 56 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.sm },
-  stepRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  stepIcon: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
-  stepDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: color.borderSubtle },
+  bigIcon: { width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: color.chip, marginBottom: space.sm },
+  wide: { alignSelf: 'stretch', marginTop: space.lg },
+  summary: { flexDirection: 'row', paddingVertical: space.lg, marginBottom: space.xl },
+  summaryCol: { flex: 1, alignItems: 'center', gap: 2 },
+  summaryValue: { fontFamily: font.display, fontSize: 20, lineHeight: 26, color: color.ink, fontVariant: ['tabular-nums'] },
+  vsep: { width: StyleSheet.hairlineWidth, backgroundColor: color.borderSubtle },
 });

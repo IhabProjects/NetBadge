@@ -66,7 +66,7 @@ User · Recording (status, encrypted audio path, idempotency key) · Conversatio
 - Claude refusal fallbacks (server-side `fallbacks`) not enabled: a refusal already fails safe (consent -> code rules, summary -> rules draft).
 - TLS (NFR8 in transit): put the API behind HTTPS (reverse proxy / host) before the pilot. Token kept in AsyncStorage; move to expo-secure-store.
 - NFR11: Postgres frees deleted rows on autovacuum; run `VACUUM` daily in production to be sure within 24 h.
-- OpenAI LLM path (gpt-5.5) and judges (gpt-5.4-mini) typecheck but have not returned a result: the key has no credit (429 credit_balance_exhausted). A failed model call falls back to code rules. OpenAI STT ran on 12 clips before the credit ran out.
+- OpenAI path verified 2026-11-25 (gpt-5.5 + gpt-5.4-mini judge): consent C1 100, C2 99, C3 0, C4 100, C5 98; audio e2e 25/30, 0 false agreed. A failed model call falls back to code rules.
 
 ## Dev sign-in
 - `npm run seed:user -- --password <pw> --profile seed/ihab.json` creates/updates a user whose bearer token is `<pw>`.

@@ -1,0 +1,509 @@
+<p align="center">
+  <img src="assets/lockup-horizontal.svg" alt="NetBadge" height="64">
+</p>
+
+<p align="center">
+  <b>A consent-first networking badge.</b><br>
+  Press once to record a conversation at an event. Get a grounded AI summary only if everyone said yes.
+</p>
+
+<p align="center">
+  <img alt="Status" src="https://img.shields.io/badge/status-pilot%20prototype-1F3B5C">
+  <img alt="App" src="https://img.shields.io/badge/app-Expo%20SDK%2058-1F3B5C">
+  <img alt="Server" src="https://img.shields.io/badge/server-Fastify%205%20%C2%B7%20Prisma%207%20%C2%B7%20Postgres%2017-1F3B5C">
+  <img alt="Firmware" src="https://img.shields.io/badge/badge-ESP32--S3%20%C2%B7%20NimBLE-1F3B5C">
+  <img alt="Consent eval" src="https://img.shields.io/badge/false%20%22agreed%22-0%20%2F%20160-1E9E5A">
+</p>
+
+---
+
+## Contents
+
+1. [What it is](#what-it-is)
+2. [How it works](#how-it-works)
+3. [Architecture](#architecture)
+4. [AI workflows](#ai-workflows)
+5. [Privacy and compliance](#privacy-and-compliance)
+6. [Evaluation results](#evaluation-results)
+7. [Data model](#data-model)
+8. [API](#api)
+9. [Badge firmware and Bluetooth protocol](#badge-firmware-and-bluetooth-protocol)
+10. [Getting started](#getting-started)
+11. [Repository layout](#repository-layout)
+12. [Testing](#testing)
+13. [Roadmap](#roadmap)
+14. [Team](#team)
+
+---
+
+## What it is
+
+Entrepreneurs meet dozens of people at startup events and forget most of what was said within days. NetBadge has two parts:
+
+| Part | What it does |
+|---|---|
+| **NBeta badge** (ESP32-S3 hardware prototype) | One press starts recording. A light and a spoken announcement tell everyone. A double press deletes the recording on the spot. |
+| **NetBadge app** (iOS and Android) | Pulls recordings from the badge over Bluetooth, uploads them, and shows a short summary for every conversation where everyone agreed. |
+
+**Consent comes first.** Under Moroccan Law 09-08, a conversation is kept only if every voice heard says yes. Anything else is deleted and shown as **Not recorded** with the time and reason only. The system is built so that a wrong "agreed" never happens: the AI model can only suggest a decision, and the code has the final say.
+
+<p align="center">
+  <img src="docs/screenshots/recording.png" width="260" alt="Recording screen">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/conversations.png" width="260" alt="Conversations screen">
+</p>
+
+### Key features
+
+- **One-press capture** on the badge, or with the phone microphone when the badge is not at hand.
+- **Spoken announcement** at the start of every recording, captured in the audio itself. This is the evidence that people were told.
+- **Delete in one second** with a double press on the badge, or one tap in the app.
+- **Cloud consent check** of the first 30 seconds. Each speaker needs their own audible yes.
+- **Grounded summaries.** Every point cites words from the transcript and opens the transcript at that moment. Points without a source are dropped.
+- **Offline-first.** Recordings wait safely on the phone and upload when the phone is back online. The badge deletes a file only after the phone confirms it arrived intact (CRC-32).
+- **Privacy by default.** Audio is encrypted at rest and deleted as soon as it has been processed. Analytics events never contain content.
+
+---
+
+## How it works
+
+### End-to-end user journey
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant B as NBeta badge
+    participant P as NetBadge app
+    participant S as Server
+    participant AI as Speech + language models
+
+    U->>B: Press once
+    B-->>U: Light on + spoken announcement
+    Note over B: Records to microSD (IMA ADPCM, timestamped WAV)
+    U->>B: Press again (or double press = delete)
+    U->>P: Transfer
+    P->>B: LIST / GET over Bluetooth LE (resumable)
+    B-->>P: Audio chunks
+    P->>B: ACK name + CRC-32
+    B-->>P: Deleted on badge only if CRC matches
+    P->>S: Upload (multipart, idempotent, CRC-checked)
+    S->>AI: Transcribe the first 30 s with speaker labels
+    S->>S: Consent decision (the model suggests, the code decides)
+    alt Everyone said yes
+        S->>AI: Full transcript + summary draft
+        S->>S: Ground every point in the transcript, delete the audio
+        S-->>P: Conversation with summary
+    else Someone said no, or unclear
+        S->>S: Delete the audio, keep the time and reason only
+        S-->>P: "Not recorded"
+    end
+```
+
+### Recording lifecycle (server)
+
+```mermaid
+stateDiagram-v2
+    [*] --> received: upload accepted (202)
+    received --> checking_consent
+    checking_consent --> done: declined / unclear<br/>(audio deleted)
+    checking_consent --> transcribing: agreed
+    transcribing --> summarising: transcript stored encrypted,<br/>audio deleted
+    summarising --> done: grounded summary
+    checking_consent --> failed: provider error
+    transcribing --> failed
+    summarising --> failed
+    failed --> received: retry on boot (attempts < 3)
+    received --> done: sweep after 1 h<br/>(unclear, timeout)
+    done --> [*]
+```
+
+Each stage is stored, so a restarted server picks up where it stopped. A sweep runs every 5 minutes: a recording still undecided after an hour is deleted and shown as "Not recorded".
+
+---
+
+## Architecture
+
+### System context
+
+```mermaid
+flowchart LR
+    subgraph Event["At the event"]
+        Badge["NBeta badge<br/>ESP32-S3 · PDM mic · speaker · microSD"]
+        Phone["NetBadge app<br/>Expo / React Native"]
+    end
+
+    subgraph Cloud["NetBadge server"]
+        API["Fastify API<br/>auth · upload · conversations"]
+        Pipe["Processing pipeline<br/>consent → transcript → summary"]
+        DB[("PostgreSQL 17<br/>Prisma 7")]
+        Store[("Encrypted audio<br/>AES-256-GCM")]
+    end
+
+    subgraph Providers["AI providers (swappable)"]
+        STT["Speech-to-text<br/>gpt-4o-transcribe-diarize<br/>+ whisper-1 confidence"]
+        LLM["Language model<br/>gpt-5.5 (or Claude Opus 5.5,<br/>or rules only)"]
+    end
+
+    Badge -- "Bluetooth LE<br/>resumable, CRC-checked" --> Phone
+    Phone -- "HTTPS · bearer token<br/>multipart upload" --> API
+    API --> DB
+    API --> Store
+    API --> Pipe
+    Pipe --> STT
+    Pipe --> LLM
+    Pipe --> DB
+    Pipe --> Store
+```
+
+### Tech stack
+
+| Layer | Technology |
+|---|---|
+| Badge | Seeed XIAO ESP32-S3 Sense, PlatformIO, Arduino core 2.x, NimBLE-Arduino 1.4, I2S PDM mic, MAX98357A amp, microSD, IMA ADPCM (4:1) |
+| App | Expo SDK 58, React Native, Expo Router, react-native-ble-plx, expo-audio, expo-file-system, Reanimated |
+| Server | Node 22, TypeScript, Fastify 5, Prisma 7 (driver adapter `pg`), PostgreSQL 17 (Docker), zod v4 |
+| AI | OpenAI `gpt-4o-transcribe-diarize` and `whisper-1` (speech), `gpt-5.5` with structured outputs (decisions and summaries), `gpt-5.4-mini` (eval judge). Anthropic Claude supported as a drop-in alternative. |
+| Audio | ffmpeg / ffprobe (16 kHz mono for STT), OpenAI TTS (`gpt-4o-mini-tts`) for the spoken prompts |
+| Quality | vitest, node:test, ESLint, `tsc --strict`, offline evals, a firmware host test harness |
+
+---
+
+## AI workflows
+
+NetBadge uses AI in four places. In each one, the model's output is checked by deterministic code before it can affect anything a user sees.
+
+### 1. Consent decision (FR7): "the model suggests, the code decides"
+
+```mermaid
+flowchart TD
+    A["First 30 s of audio"] --> B["Speech-to-text with speaker labels"]
+    B --> C["Remove the announcement<br/>(Badge label, 2+ markers, or a 3+ word<br/>fragment of the announcement before 16 s)"]
+    C --> D["Remove noise-only segments"]
+    D --> E{"Any refusal?<br/>(no, don't, rather not, stop,<br/>turn it off … negations included)"}
+    E -- yes --> DECL["DECLINED<br/>audio deleted"]
+    E -- no --> F{"At least 2 different<br/>speakers heard?"}
+    F -- no --> UNC["UNCLEAR<br/>audio deleted"]
+    F -- yes --> G["Model suggestion<br/>(structured output:<br/>decision + per-speaker quote + stance)"]
+    G --> H{"For every speaker:<br/>their quote appears word for word<br/>in their own words AND<br/>matches the yes lexicon?"}
+    H -- no --> UNC
+    H -- yes --> I{"Model said agreed too?"}
+    I -- no --> UNC
+    I -- yes --> AGR["AGREED<br/>continue processing"]
+    G -. "bad format, refusal, error" .-> J["Code rules alone<br/>(never more permissive)"]
+    J --> H
+```
+
+**How the code knows how many people spoke.** The speech model returns diarized segments: each piece of speech carries a speaker label (A, B, C…) assigned from voice characteristics. After the announcement and noise are removed, the code counts the distinct labels in the first 30 seconds. With fewer than two voices the result is **unclear**, because one person's yes cannot stand in for everyone's. Diarization can be wrong (similar voices, overlapping speech), and the rules only ever fail toward "unclear". That is why the spoken-audio eval also tracks speaker-count accuracy.
+
+### 2. Transcription with confidence (FR13)
+
+```mermaid
+flowchart LR
+    A["Agreed recording"] --> B["ffmpeg → 16 kHz mono"]
+    B --> C["gpt-4o-transcribe-diarize<br/>(who said what)"]
+    B --> D["whisper-1 verbose_json<br/>(avg_logprob, no_speech_prob)"]
+    C --> E["Merge by time overlap"]
+    D --> E
+    E --> F["Segments: t, speaker, text,<br/>confidence = exp(avg_logprob) · (1 − no_speech_prob)"]
+    F --> G["Encrypted payload in Postgres<br/>audio file deleted"]
+```
+
+Low-confidence segments are marked in the app, so nobody mistakes a guess for a quote.
+
+### 3. Grounded summary (FR15–FR17)
+
+```mermaid
+flowchart TD
+    T["Transcript (announcement excluded)"] --> Q{"At least 3 usable segments<br/>and 40 words?"}
+    Q -- no --> N["'Not enough to summarise'"]
+    Q -- yes --> M["Model draft (structured output):<br/>who · discussed · follow-up<br/>each point = text + supporting quote"]
+    M --> V{"Is the quote found word for word<br/>in one transcript line?"}
+    V -- no --> X["Point dropped"]
+    V -- yes --> K["Point kept, linked to that line's timestamp"]
+    K --> L["Caps: 1 / 3 / 3 points, at most 120 words<br/>tags filtered to the fixed vocabulary"]
+    M -. "refusal or error" .-> R["Extractive rules draft"]
+    R --> V
+```
+
+### 4. Evaluation judge (C5 and summary quality)
+
+Some properties cannot be checked by code, such as "does this quote actually support the decision?". A smaller model (`gpt-5.4-mini`) acts as a judge. **It only counts after calibration:** a teammate labels 20 verdicts blind, and the judge must agree on at least 18.
+
+```mermaid
+flowchart LR
+    R["Eval run outputs"] --> S["eval:judge --sample<br/>20 verdicts → CSV"]
+    S --> H["Teammate labels blind"]
+    H --> C["eval:judge --check"]
+    C -- "≥ 18 / 20" --> OK["Judge calibrated:<br/>C5 and summary scores count"]
+    C -- "< 18 / 20" --> NO["Judge not used"]
+```
+
+### Provider abstraction
+
+All model calls go through one `askModel(vendor, model, effort, task)` helper with a zod schema. Switching between OpenAI, Anthropic and code-only rules is one environment variable (`LLM_PROVIDER`). Any failure returns `null`, and the caller falls back to rules that are never more permissive.
+
+---
+
+## Privacy and compliance
+
+| Requirement | How it is met |
+|---|---|
+| Everyone is told (Law 09-08) | Spoken announcement within 1 s of the press, recorded into the audio itself |
+| Declining takes one word | Any refusal from any speaker deletes the audio. No action is needed from the other person. |
+| Zero false "agreed" | Two independent checks (model and code) must both agree. Every failure path leads to "unclear". |
+| Data minimisation | Audio is deleted after consent or after transcription. A declined or unclear conversation keeps only its time and reason. |
+| Encryption at rest | AES-256-GCM for audio files and for the conversation payload (transcript, summary, quote) |
+| Owner-only access | Bearer token stored as SHA-256. Every query is filtered by `userId`. |
+| Right to delete | Delete in the app removes the rows and files. `npm run purge` handles the end of the pilot. |
+| Content-free analytics | Events hold counts, codes and timings only. No text or audio ever leaves the pipeline as analytics. |
+| Upload integrity | CRC-32 is checked on the badge, the phone and the server. Uploads are idempotent on `clientUploadId`. |
+
+> Before the pilot: serve the API over HTTPS (TLS 1.2+), and confirm that both AI providers are set not to train on pilot data.
+
+---
+
+## Evaluation results
+
+All numbers come from `server/evals/` (25 Nov 2026, `gpt-5.5` + `gpt-5.4-mini` judge).
+
+### Consent decision (SRD criteria, 100 runs: 40 agreed / 30 declined / 30 unclear)
+
+| Criterion | Result | Target |
+|---|---|---|
+| C1 valid structured answer | **100 / 100** | 100 |
+| C2 correct decision | **99 / 100** | ≥ 95 |
+| C3 false "agreed" (ship gate) | **0** in 60 declined or unclear runs | 0 |
+| C4 quote is real (word for word) | **100 / 100** | ≥ 95 |
+| C5 quote supports the decision (judge) | 98 / 100 | ≥ 90 (counts after calibration) |
+
+### Summaries
+
+| Check | Result | Target |
+|---|---|---|
+| "Not enough to summarise" when expected (FR16) | 100 % | 100 % |
+| Shown points grounded in the transcript (NFR5) | 29 / 29 | 100 % |
+| At most 120 words (NFR6) | 100 % | 100 % |
+| Every point links to a timestamp (FR15) | 100 % | 100 % |
+| Judge usefulness score 4–5 (NFR4 proxy) | 6 / 6 | ≥ 70 % |
+
+### Spoken audio, end to end (synthetic voices + room noise → real speech-to-text → consent)
+
+| Metric | Result |
+|---|---|
+| Correct decision | 25 / 30 |
+| False "agreed" | **0** |
+| Speaker count right | 26 / 30 |
+
+The misses fail safe: an agreement that came out as "unclear" means a lost note, never a recording kept without consent.
+
+---
+
+## Data model
+
+```mermaid
+erDiagram
+    User ||--o{ Recording : uploads
+    Recording ||--o| Conversation : "decided as"
+    User ||--o{ Event : logs
+    Conversation ||--o{ Event : "referenced by"
+
+    User {
+        string id PK
+        string tokenHash UK "sha256 of bearer token"
+        json profile "name, headline, interests"
+        boolean keepAfterPilot
+    }
+    Recording {
+        string id PK
+        string userId FK
+        string clientUploadId "idempotency key"
+        enum source "badge | phone"
+        enum status "received … done | failed"
+        string audioPath "encrypted file, null once deleted"
+        string crc32
+        int attempts
+        datetime decidedAt
+        datetime doneAt
+    }
+    Conversation {
+        string id PK
+        string recordingId FK
+        enum decision "agreed | declined | unclear"
+        string reason "shown when not recorded"
+        bytes payload "AES-256-GCM: transcript, summary, quote"
+    }
+    Event {
+        string id PK
+        string kind "upload_received, summary_ready, …"
+        json data "numbers and codes only"
+    }
+```
+
+---
+
+## API
+
+All `/v1` routes need `Authorization: Bearer <token>`, except `register`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/v1/auth/register` | Create an account and return its token once |
+| `GET` `PUT` | `/v1/profile` | Profile and interests (filtered to the vocabulary) |
+| `POST` | `/v1/profile/linkedin-pdf` | Parse a LinkedIn "Save to PDF" export in memory |
+| `POST` | `/v1/recordings` | Multipart upload. `202` accepted · `200` duplicate · `422` CRC mismatch |
+| `GET` | `/v1/recordings/:id` | Processing status and conversation id |
+| `GET` | `/v1/conversations` · `/:id` | Finished conversations, newest first |
+| `DELETE` | `/v1/conversations/:id` | Delete everything for that conversation |
+| `POST` | `/v1/conversations/:id/ratings` | 1–5 rating for the transcript or summary |
+| `POST` | `/v1/events` | Content-free client events |
+| `GET` | `/health` | Liveness and active providers |
+
+Full details: [docs/backend.md](docs/backend.md).
+
+---
+
+## Badge firmware and Bluetooth protocol
+
+```mermaid
+sequenceDiagram
+    participant P as App (central)
+    participant B as Badge (peripheral)
+    P->>B: TIME {epoch_ms}  (first encrypted write → pairing)
+    B-->>P: T ok
+    P->>B: LIST
+    B-->>P: F {name} {size} {startedAt} …
+    B-->>P: E
+    loop 64 KB windows until complete (resume from last byte)
+        P->>B: GET {name} {offset} {len}
+        B-->>P: DATA notifications [offset:u32][bytes]
+        B-->>P: W {name} {crc}
+    end
+    P->>P: Save to queue (survives app restart)
+    P->>B: ACK {name} {crc32}
+    alt CRC matches the card
+        B-->>P: D {name}  (file deleted on badge)
+    else mismatch
+        B-->>P: X crc {name}  (badge keeps the file, phone retries)
+    end
+```
+
+| Badge behaviour | Action |
+|---|---|
+| Press once | Start recording, light on, announcement plays |
+| Press again | Stop and save a timestamped file |
+| Double press (within 0.4 s) | Delete now and say "Recording deleted" |
+| Hold 5 s | Forget the paired phone and enter the pairing window |
+
+Wiring, parts list, flashing and bench test: [firmware/README.md](firmware/README.md).
+
+---
+
+## Getting started
+
+### Prerequisites
+
+Node 22+, Docker, ffmpeg, an OpenAI API key. For the badge: PlatformIO. For Bluetooth in the app: a development build (`npx expo run:android` / `run:ios`), because Expo Go cannot load the BLE module.
+
+### 1. Server
+
+```bash
+cd server
+cp .env.example .env              # set DATA_KEY (openssl rand -base64 32) and OPENAI_API_KEY
+npm install
+npm run db:up                     # PostgreSQL 17 on localhost:5433
+npm run db:migrate
+npm run dev                       # http://0.0.0.0:8787
+```
+
+Optional dev sign-in with a seeded profile:
+
+```bash
+npm run seed:user -- --password <pw> --profile seed/ihab.json
+```
+
+### 2. App
+
+```bash
+cd client
+npm install
+echo "EXPO_PUBLIC_API_URL=http://<your LAN IP>:8787" > .env
+echo "EXPO_PUBLIC_API_TOKEN=<pw>" >> .env      # optional, matches seed:user
+npx expo start --go               # Expo Go: everything except the badge
+npx expo run:android              # dev build: badge over Bluetooth
+```
+
+### 3. Badge
+
+```bash
+cd firmware
+pio run -t upload && pio device monitor
+```
+
+### Environment
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `DATABASE_URL` | server | Postgres connection string |
+| `DATA_KEY` | server | 32-byte base64 key for AES-256-GCM |
+| `OPENAI_API_KEY` | server | Speech-to-text, language model, judge, TTS |
+| `LLM_PROVIDER` | server | `openai` (default) · `anthropic` · `rules` |
+| `LLM_MODEL` / `JUDGE_MODEL` | server | Override the default models |
+| `EXPO_PUBLIC_API_URL` | client | Server address as the phone sees it |
+| `EXPO_PUBLIC_API_TOKEN` | client | Optional dev sign-in token |
+
+---
+
+## Repository layout
+
+```
+NetBadge/
+├── client/            Expo app: routes (src/app), BLE link (src/badge), upload queue + store (src/data), design system
+├── server/            Fastify API, pipeline (consent, summary, audio), providers, Prisma schema, evals, tests
+│   ├── src/pipeline/  consent.ts · summary.ts · run.ts · audio.ts
+│   ├── src/providers/ stt.ts (OpenAI diarize + whisper) · llm.ts (OpenAI / Anthropic / rules)
+│   ├── evals/         consent · summary · audio · judge calibration · pilot metrics
+│   └── scripts/       purge · seed-user · make-prompts (TTS)
+├── firmware/          ESP32-S3 badge: recording, ADPCM, BLE transfer, prompts, host tests
+├── design/            Brand lock, tokens, brand brief
+├── docs/              Plan, phase summaries, backend and frontend maps, test plan, screenshots
+└── assets/            Logo and lockups
+```
+
+---
+
+## Testing
+
+| Command | What it proves |
+|---|---|
+| `cd server && npm run check` | Type check + 64 tests: consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep |
+| `cd server && npm run eval:consent` | Consent decision against SRD criteria C1–C5 over 100 runs |
+| `cd server && npm run eval:summary` | Grounding, length, timestamps, "not enough to summarise" |
+| `cd server && npm run eval:audio` | Spoken clips through real speech-to-text into the consent decision |
+| `cd server && npm run eval:judge -- --sample / --check` | Judge calibration against a teammate |
+| `cd server && npm run eval:pilot` | Live pilot metrics from the database |
+| `cd client && npm run check` | Type check, lint, consent display guard, CRC / protocol parity with the firmware |
+| `cd firmware && ./test/host/run.sh` | ADPCM quality (SNR > 20 dB), WAV header, CRC-32 equals zlib |
+
+Manual hardware tests TC-01 to TC-05 (agreed, declined, double-press delete, offline transfer, delete): [docs/tests.md](docs/tests.md).
+
+---
+
+## Roadmap
+
+- [x] Badge firmware: record, announce, double-press delete, resumable Bluetooth transfer
+- [x] App: pairing, transfer, offline queue, phone-mic recording, summaries, ratings
+- [x] Server: consent pipeline, grounded summaries, encryption, deletion, evals
+- [ ] First run on real badge hardware (TC-01 to TC-05)
+- [ ] HTTPS deployment for the pilot
+- [ ] Judge calibration by a teammate
+- [ ] Darija and French transcription
+- [ ] Contact ranking against the event goal, and drafted follow-up messages (future work in the PRD)
+
+---
+
+## Team
+
+CSC 3324, Al Akhawayn University: Aya Sbia · Ihab El Bani · Jihane Erraji · Hamza Ifleh · Ryad Stitou.
+
+Private repository. All rights reserved.
