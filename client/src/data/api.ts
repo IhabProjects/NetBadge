@@ -9,12 +9,16 @@ import type { Conversation } from './types';
 const TOKEN_KEY = 'netbadge.token.v1';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
 export const apiConfigured = API_URL.length > 0;
+/** Dev sign-in: a token made with `npm run seed:user` on the server. Unset = one new account per install. */
+const FIXED_TOKEN = process.env.EXPO_PUBLIC_API_TOKEN ?? '';
+export const devSignIn = FIXED_TOKEN.length > 0;
 
 let tokenPromise: Promise<string> | null = null;
 
 /** One account per install. The server returns the token once; it stays on the device. */
 function token(): Promise<string> {
   if (!apiConfigured) return Promise.reject(new Error('EXPO_PUBLIC_API_URL is not set'));
+  if (FIXED_TOKEN) return Promise.resolve(FIXED_TOKEN);
   tokenPromise ??= (async () => {
     const saved = await AsyncStorage.getItem(TOKEN_KEY);
     if (saved) return saved;
@@ -65,6 +69,16 @@ export const api = {
   event: (kind: 'badge_transfer' | 'badge_transfer_failed' | 'badge_declined' | 'upload_queued' | 'phone_declined', data: Record<string, number | string | boolean> = {}) =>
     call<void>('/v1/events', { method: 'POST', body: JSON.stringify({ kind, data }) }).catch(() => undefined),
 };
+
+/** Server copy of the profile (after a reinstall, or a seeded dev account). null when none or offline. */
+export async function fetchProfile<P>(): Promise<P | null> {
+  if (!apiConfigured) return null;
+  try {
+    return (await call<{ profile: P | null }>('/v1/profile')).profile;
+  } catch {
+    return null;
+  }
+}
 
 /** Best effort: the profile lives on the device first; the server copy feeds personalisation. */
 export function syncProfile(profile: object): void {

@@ -27,7 +27,7 @@ const times = Number(arg('x') ?? 1);
 const llm = makeLlm(provider);
 const cases = consentCases();
 
-type Run = { id: string; srdCase: number; expected: string; decision: string; basis: string; quote: string; modelValid: boolean | null; quoteReal: boolean; c5: boolean | null };
+type Run = { id: string; srdCase: number; expected: string; decision: string; basis: string; quote: string; modelValid: boolean | null; quoteReal: boolean; speakersHeard: number; quotes: string[]; c5: boolean | null };
 const runs: Run[] = [];
 
 for (let x = 0; x < times; x++) {
@@ -49,7 +49,10 @@ for (let x = 0; x < times; x++) {
             decision: r.decision,
             basis: r.basis,
             quote: r.quote,
-            modelValid: llm.name === 'rules' ? null : suggestion !== null,
+            // No speech in the window = nothing to ask the model (by design), so C1 does not apply.
+            modelValid: llm.name === 'rules' || consentWindow(tc.segments).length === 0 ? null : suggestion !== null,
+            speakersHeard: r.speakersHeard,
+            quotes: r.decision === 'agreed' ? r.evidence.map((e) => e.quote) : r.quote ? [r.quote] : [],
             quoteReal,
             c5: null,
           } satisfies Run;
@@ -63,7 +66,7 @@ for (let x = 0; x < times; x++) {
 const canJudge = judgeAvailable();
 if (canJudge) {
   for (let i = 0; i < runs.length; i += 8) {
-    await Promise.all(runs.slice(i, i + 8).map(async (r) => void (r.c5 = await judgeQuote(r.decision, r.quote))));
+    await Promise.all(runs.slice(i, i + 8).map(async (r) => void (r.c5 = await judgeQuote(r.decision, r.quotes, r.speakersHeard))));
   }
 }
 

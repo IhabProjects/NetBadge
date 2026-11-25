@@ -37,7 +37,7 @@ Open: 7-image Higgsfield retry approved (9.75 cr) but blocked by daily limit (de
 - `npm run tokens` after editing design/tokens.json
 
 ## Commands (server/)
-- `npm run db:up` (Docker) · `npm run db:migrate` · `npm run dev` (port 8787)
+- `npm run db:up` (Docker) · `npm run db:migrate` · `npm run dev` (port 8787) · `npm run seed:user -- --password <pw> --profile seed/ihab.json` (dev sign-in)
 - `npm run check` = tsc + vitest (separate netbadge_test DB)
 - Evals: `eval:consent` (FR7 C1-C5) · `eval:judge` · `eval:summary` · `eval:audio` · `eval:pilot`
 

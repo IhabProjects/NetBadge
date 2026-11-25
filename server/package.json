@@ -20,7 +20,8 @@
     "eval:summary": "tsx evals/summary.ts",
     "eval:audio": "tsx evals/audio.ts",
     "eval:pilot": "tsx evals/pilot.ts",
-    "eval:all": "tsx evals/consent.ts && tsx evals/summary.ts"
+    "eval:all": "tsx evals/consent.ts && tsx evals/summary.ts",
+    "seed:user": "tsx scripts/seed-user.ts"
   },
   "type": "module",
   "dependencies": {

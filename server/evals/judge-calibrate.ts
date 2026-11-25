@@ -15,14 +15,14 @@ const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
 if (process.argv.includes('--sample')) {
   const latest = readdirSync(OUT).filter((f) => f.startsWith('consent-')).sort().pop();
   if (!latest) throw new Error('Run npm run eval:consent first.');
-  const { runs } = JSON.parse(readFileSync(path.join(OUT, latest), 'utf8')) as { runs: { id: string; decision: string; quote: string }[] };
+  const { runs } = JSON.parse(readFileSync(path.join(OUT, latest), 'utf8')) as { runs: { id: string; decision: string; quote: string; quotes?: string[]; speakersHeard?: number }[] };
   const seen = new Set<string>();
-  const uniq = runs.filter((r) => !seen.has(r.decision + r.quote) && seen.add(r.decision + r.quote));
+  const uniq = runs.filter((r) => !seen.has(`${r.decision}|${r.quote}|${r.speakersHeard}`) && seen.add(`${r.decision}|${r.quote}|${r.speakersHeard}`));
   // Add deliberately wrong pairs so the sample tests both verdicts.
   const wrong = uniq.slice(0, 6).map((r) => ({ ...r, id: r.id + '-swapped', decision: r.decision === 'agreed' ? 'declined' : 'agreed' }));
   const sample = [...uniq.slice(0, 14), ...wrong].slice(0, 20);
-  const rows = ['id,decision,quote,judge,human'];
-  for (const r of sample) rows.push([r.id, r.decision, esc(r.quote), (await judgeQuote(r.decision, r.quote)) ? 'yes' : 'no', ''].join(','));
+  const rows = ['id,decision,people_heard,quotes,judge,human'];
+  for (const r of sample) rows.push([r.id, r.decision, r.speakersHeard ?? 0, esc((r.quotes ?? [r.quote]).join(' / ')), (await judgeQuote(r.decision, r.quotes ?? [r.quote], r.speakersHeard ?? 0)) ? 'yes' : 'no', ''].join(','));
   writeFileSync(csv, rows.join('\n') + '\n');
   console.log(`Wrote ${path.relative(process.cwd(), csv)}. A teammate fills "human" (yes/no) without looking at "judge", then run --check.`);
 } else if (process.argv.includes('--check')) {
@@ -32,8 +32,8 @@ if (process.argv.includes('--sample')) {
   let of = 0;
   for (const row of rows) {
     const cols = row.match(/("([^"]|"")*"|[^,]*)(,|$)/g)!.map((c) => c.replace(/,$/, ''));
-    const judge = cols[3]?.trim();
-    const human = cols[4]?.trim().toLowerCase();
+    const judge = cols[4]?.trim();
+    const human = cols[5]?.trim().toLowerCase();
     if (human !== 'yes' && human !== 'no') continue;
     of++;
     if (judge === human) agree++;

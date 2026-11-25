@@ -32,17 +32,17 @@ export function judgeCalibrated(): { ok: boolean; agree?: number; of?: number } 
 
 const C5Schema = z.object({ supports: z.boolean(), why: z.string() });
 
-/** C5: does the quote support the decision? */
-export async function judgeQuote(decision: string, quote: string): Promise<boolean | null> {
+/** C5: do the quoted words support the decision? For agreed: one quote per person heard. */
+export async function judgeQuote(decision: string, quotes: string[], speakersHeard: number): Promise<boolean | null> {
   const r = await askModel(VENDOR, MODEL, 'low', {
       name: 'c5',
       schema: C5Schema,
       maxTokens: 2000,
       system:
-        'You grade a consent checker. A recording is kept only if everyone agreed. You get its decision and the words it quoted from the first 30 seconds.\n' +
-        'supports = true when: decision "agreed" and the quote is an agreement; decision "declined" and the quote is a refusal; decision "unclear" and the quote is not a clear agreement from everyone (or is empty because nobody answered).\n' +
+        'You grade a consent checker. A recording is kept only if everyone agreed. You get its decision, how many people answered, and the words it quoted from the first 30 seconds (for "agreed": one quote per person).\n' +
+        'supports = true when: decision "agreed" and there is one quote per person heard and every quote is an agreement; decision "declined" and the quote is a refusal; decision "unclear" and the quote is not a clear agreement from everyone: e.g. only one person was heard (a single yes is not everyone), or the quote is empty because nobody answered.\n' +
         'Otherwise false.',
-      user: `decision: ${decision}\nquote: "${quote}"`,
+      user: `decision: ${decision}\npeople heard answering: ${speakersHeard}\nquotes:\n${quotes.length ? quotes.map((q) => `- "${q}"`).join('\n') : '(none)'}`,
   });
   return r?.supports ?? null;
 }

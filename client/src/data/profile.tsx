@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { syncProfile } from './api';
+import { devSignIn, fetchProfile, syncProfile } from './api';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export const INDUSTRIES = [
@@ -93,8 +93,19 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
-    AsyncStorage.getItem(KEY)
-      .then((raw) => raw && setProfile({ ...emptyProfile, ...JSON.parse(raw) }))
+    (async () => {
+      const raw = await AsyncStorage.getItem(KEY).catch(() => null);
+      const local: Profile | null = raw ? { ...emptyProfile, ...JSON.parse(raw) } : null;
+      if (local?.onboarded && !devSignIn) return setProfile(local);
+      // Nothing finished on this phone, or a seeded dev account: use the server copy if there is one.
+      const remote = await fetchProfile<Partial<Profile>>();
+      if (remote?.onboarded) {
+        const next = { ...emptyProfile, ...remote, linkedinPdf: null };
+        await AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
+        return setProfile(next);
+      }
+      if (local) setProfile(local);
+    })()
       .catch(() => {})
       .finally(() => setHydrated(true));
   }, []);

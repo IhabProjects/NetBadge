@@ -67,3 +67,8 @@ User · Recording (status, encrypted audio path, idempotency key) · Conversatio
 - TLS (NFR8 in transit): put the API behind HTTPS (reverse proxy / host) before the pilot. Token kept in AsyncStorage; move to expo-secure-store.
 - NFR11: Postgres frees deleted rows on autovacuum; run `VACUUM` daily in production to be sure within 24 h.
 - OpenAI LLM path (gpt-5.5) and judges (gpt-5.4-mini) typecheck but have not returned a result: the key has no credit (429 credit_balance_exhausted). A failed model call falls back to code rules. OpenAI STT ran on 12 clips before the credit ran out.
+
+## Dev sign-in
+- `npm run seed:user -- --password <pw> --profile seed/ihab.json` creates/updates a user whose bearer token is `<pw>`.
+- client/.env `EXPO_PUBLIC_API_TOKEN=<pw>`: the app uses that account and loads its profile from the server. Unset = one new account per install (pilot).
+- Dev only: the token is a weak password and the server is plain HTTP on the LAN.
