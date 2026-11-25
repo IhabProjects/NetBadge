@@ -158,3 +158,125 @@ export async function ask(b: Brain, userId: string, question: string, history: T
     steps: ['Searched your conversations'],
   };
 }
+
+// ---------- Streaming ----------
+
+export type AskEvent = { type: 'step'; label: string } | { type: 'delta'; text: string } | { type: 'done'; answer: Answer } | { type: 'error'; message: string };
+
+/**
+ * The answer text so far, read from a partial JSON object {"answer": "...", ...}.
+ * Lets the app show the answer as it is written, while citations still arrive as checked JSON.
+ */
+export function partialAnswer(buf: string): string {
+  const k = buf.indexOf('"answer"');
+  if (k < 0) return '';
+  let i = buf.indexOf('"', buf.indexOf(':', k) + 1);
+  if (i < 0) return '';
+  i++;
+  let out = '';
+  while (i < buf.length) {
+    const c = buf[i]!;
+    if (c === '"') break;
+    if (c === '\\') {
+      const n = buf[i + 1];
+      if (n === undefined) break;
+      if (n === 'u') {
+        const hex = buf.slice(i + 2, i + 6);
+        if (hex.length < 4) break;
+        out += String.fromCharCode(parseInt(hex, 16));
+        i += 6;
+        continue;
+      }
+      out += n === 'n' ? '\n' : n === 't' ? '\t' : n === 'r' ? '' : n;
+      i += 2;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+const STEP_LABEL = (name: string, args: { query?: string }) =>
+  name === 'search' ? `Searched “${args.query ?? ''}”` : name === 'get_conversation' ? 'Read a conversation' : name === 'list_events' ? 'Listed your events' : 'Checked promises';
+
+/** Same agent as ask(), streamed: steps as the model calls tools, then the answer text as it is written. */
+export async function askStream(b: Brain, userId: string, question: string, history: Turn[], emit: (e: AskEvent) => void, signal: AbortSignal): Promise<void> {
+  const data = await load(userId);
+  if (data.convs.length === 0) {
+    emit({ type: 'delta', text: 'You have no recorded conversations yet.' });
+    emit({ type: 'done', answer: { answer: 'You have no recorded conversations yet.', citations: [], steps: [] } });
+    return;
+  }
+  const me = await profileOf(userId);
+  const system = SYSTEM_BASE + (me.name ? `\nThe user is ${me.name}${me.headline ? ` (${me.headline})` : ''}. Lines labelled "me (the user)" are the user's own words: never describe the user as one of their contacts.` : '');
+  const t = tools(userId, data);
+
+  if (b.vendor === 'openai' && config.OPENAI_API_KEY) {
+    const ai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const input: any[] = [...history.slice(-8).map((h) => ({ role: h.role, content: h.content })), { role: 'user', content: question }];
+    const steps: string[] = [];
+    for (let round = 0; round < 6; round++) {
+      if (signal.aborted) return;
+      const stream = await ai.responses.create(
+        {
+          model: b.model,
+          instructions: system,
+          input,
+          tools: FN_TOOLS,
+          reasoning: { effort: 'low' },
+          max_output_tokens: 4000,
+          stream: true,
+          text: { format: { type: 'json_schema', name: 'answer', strict: true, schema: { type: 'object', properties: { answer: { type: 'string' }, citations: { type: 'array', items: { type: 'object', properties: { conversationId: { type: 'string' }, quote: { type: 'string' } }, required: ['conversationId', 'quote'], additionalProperties: false } } }, required: ['answer', 'citations'], additionalProperties: false } } },
+        },
+        { signal },
+      );
+      let buf = '';
+      let sent = 0;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let final: any = null;
+      for await (const ev of stream) {
+        if (ev.type === 'response.output_text.delta') {
+          buf += ev.delta;
+          const a = partialAnswer(buf);
+          if (a.length > sent) {
+            emit({ type: 'delta', text: a.slice(sent) });
+            sent = a.length;
+          }
+        } else if (ev.type === 'response.completed') {
+          final = ev.response;
+        }
+      }
+      if (!final) break;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const calls = (final.output as any[]).filter((o) => o.type === 'function_call');
+      if (calls.length === 0) {
+        const parsed = AnswerSchema.safeParse(JSON.parse(buf || '{}'));
+        if (!parsed.success) break;
+        emit({ type: 'done', answer: { answer: parsed.data.answer, citations: verify(data.convs, parsed.data.citations), steps } });
+        return;
+      }
+      input.push(...final.output);
+      for (const c of calls) {
+        const args = JSON.parse(c.arguments || '{}');
+        const label = STEP_LABEL(c.name, args);
+        steps.push(label);
+        emit({ type: 'step', label });
+        const fn = t[c.name as keyof typeof t];
+        const out = typeof fn === 'function' ? (fn as (a: unknown) => unknown)(args) : { error: 'unknown_tool' };
+        input.push({ type: 'function_call_output', call_id: c.call_id, output: JSON.stringify(out).slice(0, 30000) });
+      }
+    }
+  }
+  // Other providers / failure: the non-streaming agent, sent in small pieces so the app behaves the same.
+  if (signal.aborted) return;
+  emit({ type: 'step', label: 'Searched your conversations' });
+  const a = await ask(b, userId, question, history);
+  for (const piece of a.answer.match(/\S+\s*/g) ?? []) {
+    if (signal.aborted) return;
+    emit({ type: 'delta', text: piece });
+    await new Promise((r) => setTimeout(r, 18));
+  }
+  emit({ type: 'done', answer: a });
+}

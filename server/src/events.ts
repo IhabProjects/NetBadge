@@ -21,6 +21,7 @@ export type EventKind =
   | 'followup_drafted'
   | 'followup_sent'
   | 'ask'
+  | 'ask_feedback'
   | ClientEvent;
 type Data = Record<string, string | number | boolean | null>;
 

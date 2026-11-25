@@ -5,7 +5,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
-import { ask } from '../agents/ask.js';
+import { ask, askStream, type AskEvent } from '../agents/ask.js';
 import { brainFor } from '../agents/brain.js';
 import { contactCard } from '../agents/contact.js';
 import { findEvent, getDiscover, startDiscover } from '../agents/finder.js';
@@ -330,6 +330,41 @@ export function agenticRoutes(r: FastifyInstance, deps: Deps) {
   });
 
   // ---------- Ask NetBadge ----------
+  /** Streamed (server-sent events): step / delta / done / error. Closing the connection stops the agent. */
+  r.post('/v1/ask/stream', async (req, reply) => {
+    const b = z
+      .object({ question: z.string().min(1).max(500), history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) })).max(16).default([]) })
+      .parse(req.body);
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+    const ac = new AbortController();
+    res.on('close', () => ac.abort());
+    const send = (e: AskEvent) => {
+      if (!res.writableEnded) res.write(`data: ${JSON.stringify(e)}\n\n`);
+    };
+    let citations = 0;
+    try {
+      await askStream(brain, req.userId, b.question, b.history, (e) => {
+        if (e.type === 'done') citations = e.answer.citations.length;
+        send(e);
+      }, ac.signal);
+    } catch (e) {
+      if (!ac.signal.aborted) send({ type: 'error', message: 'NetBadge could not answer right now. Try again.' });
+      req.log.warn({ err: (e as Error).message }, 'ask stream failed');
+    } finally {
+      if (!res.writableEnded) res.end();
+      await logEvent('ask', { userId: req.userId, data: { citations, streamed: true, stopped: ac.signal.aborted } });
+    }
+  });
+
+  /** Thumbs up/down on an answer: a number only (FR22). */
+  r.post('/v1/ask/feedback', async (req, reply) => {
+    const { up } = z.object({ up: z.boolean() }).parse(req.body);
+    await logEvent('ask_feedback', { userId: req.userId, data: { up } });
+    return reply.code(204).send();
+  });
+
   r.post('/v1/ask', async (req) => {
     const b = z
       .object({ question: z.string().min(1).max(500), history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) })).max(12).default([]) })

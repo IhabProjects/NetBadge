@@ -100,6 +100,7 @@ export const api = {
   promises: () => call<PromiseRow[]>('/v1/promises'),
   setPromise: (id: string, index: number, done: boolean) =>
     call<unknown>(`/v1/conversations/${encodeURIComponent(id)}/promises/${index}`, { method: 'PUT', body: JSON.stringify({ done }) }),
+  askFeedback: (up: boolean) => call<void>('/v1/ask/feedback', { method: 'POST', body: JSON.stringify({ up }) }).catch(() => undefined),
   ask: (question: string, history: { role: 'user' | 'assistant'; content: string }[]) =>
     call<Answer>('/v1/ask', { method: 'POST', body: JSON.stringify({ question, history }) }),
   /** FR22 client events: numbers and codes only, never content. */

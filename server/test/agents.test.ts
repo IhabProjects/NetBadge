@@ -215,3 +215,29 @@ describe('discover job (rules mode: no web search)', () => {
     expect((await app.inject({ method: 'GET', url: `/v1/events/discover/${job}`, headers: { authorization: `Bearer ${other}` } })).statusCode).toBe(404);
   });
 });
+
+import { partialAnswer } from '../src/agents/ask.js';
+
+describe('Ask streaming', () => {
+  it('reads the answer from partial JSON, escapes included', () => {
+    expect(partialAnswer('{"answ')).toBe('');
+    expect(partialAnswer('{"answer":"Send the de')).toBe('Send the de');
+    expect(partialAnswer('{"answer":"She said \\"yes\\"\\nThen')).toBe('She said "yes"\nThen');
+    expect(partialAnswer('{"answer":"Done.","citations":[]}')).toBe('Done.');
+  });
+
+  it('streams step, deltas and done over server-sent events', async () => {
+    const app = await buildApp({ stt: new ScriptStt([AGREED]), llm: new RulesLlm() });
+    const t = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>().token;
+    const res = await app.inject({ method: 'POST', url: '/v1/ask/stream', headers: { authorization: `Bearer ${t}` }, payload: { question: 'Who did I meet?' } });
+    expect(res.headers['content-type']).toContain('text/event-stream');
+    const events = res.body
+      .split('\n\n')
+      .filter((x) => x.startsWith('data: '))
+      .map((x) => JSON.parse(x.slice(6)) as { type: string });
+    expect(events.at(-1)?.type).toBe('done');
+    expect(events.some((e) => e.type === 'delta')).toBe(true);
+    expect((await app.inject({ method: 'POST', url: '/v1/ask/feedback', headers: { authorization: `Bearer ${t}` }, payload: { up: true } })).statusCode).toBe(204);
+    await app.close();
+  });
+});
