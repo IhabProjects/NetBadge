@@ -191,6 +191,27 @@ Return up to 12 real, upcoming events in the city and date window given, best ma
 Dates: ISO 8601 with offset. Unknown text: "". "theme": one short line. "summary": 2 sentences. "topics": up to 5 from: ${TOPICS.join(', ')}.
 "suggestedGoal": one of: ${GOALS.join(', ')} or "". "sources": pages used. "confidence": how sure you are the event and date are real.`;
 
+/**
+ * A flyer URL is kept only if it really serves a raster image the app can show:
+ * HTTP 200, image/jpeg|png|webp|gif (not SVG, not an HTML error page), and not a tiny icon.
+ */
+export async function usableImage(url: string): Promise<boolean> {
+  if (!/^https:\/\//.test(url)) return false;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000), headers: { 'user-agent': 'Mozilla/5.0 NetBadge', range: 'bytes=0-65535' }, redirect: 'follow' });
+    if (!(res.ok || res.status === 206)) return false;
+    const type = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (!/^image\/(jpeg|jpg|png|webp|gif|avif)/.test(type)) return false;
+    const len = Number(res.headers.get('content-length') ?? 0);
+    const total = Number((res.headers.get('content-range') ?? '').split('/')[1] ?? 0);
+    const body = new Uint8Array(await res.arrayBuffer());
+    const size = total || len || body.length;
+    return size >= 8_000; // logos and favicons are smaller than any real flyer
+  } catch {
+    return false;
+  }
+}
+
 /** og:image / twitter:image of a public page, resolved to an absolute URL. '' if none. */
 export async function pageImage(url: string): Promise<string> {
   try {
@@ -251,11 +272,17 @@ export async function discoverLane(b: Brain, input: DiscoverInput, lane: (typeof
     const list = (res.output_parsed?.events ?? [])
       .map((e) => ({ ...normalise(e, base), organizer: e.organizer.trim(), imageUrl: /^https:\/\//.test(e.imageUrl) ? e.imageUrl : '' }))
       .filter((e) => e.startsAt >= input.from - 12 * 3600_000 && e.startsAt <= input.to + 12 * 3600_000);
+    // Flyer: the page's own og:image first, else the URL the model saw; kept only if it really loads.
     await Promise.all(
       list.map(async (e) => {
-        if (!e.url) return;
-        const img = await pageImage(e.url);
-        if (img) e.imageUrl = img;
+        const page = e.url ? await pageImage(e.url) : '';
+        for (const candidate of [page, e.imageUrl]) {
+          if (candidate && (await usableImage(candidate))) {
+            e.imageUrl = candidate;
+            return;
+          }
+        }
+        e.imageUrl = '';
       }),
     );
     return list;

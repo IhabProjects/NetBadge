@@ -23,7 +23,8 @@
     "eval:all": "tsx evals/consent.ts && tsx evals/summary.ts",
     "seed:user": "tsx scripts/seed-user.ts",
     "prompts": "tsx scripts/make-prompts.ts",
-    "eval:agents": "tsx evals/agents-e2e.ts"
+    "eval:agents": "tsx evals/agents-e2e.ts",
+    "flyers": "tsx scripts/check-flyers.ts"
   },
   "type": "module",
   "dependencies": {

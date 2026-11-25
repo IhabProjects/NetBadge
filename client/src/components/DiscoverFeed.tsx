@@ -1,10 +1,10 @@
-import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { CalendarCheck, CalendarDays, ExternalLink, LocateFixed, MapPin, Radar, RefreshCw, Sparkles } from 'lucide-react-native';
+import { CalendarCheck, ExternalLink, LocateFixed, MapPin, Radar, RefreshCw, Sparkles } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming } from 'react-native-reanimated';
 
+import { Flyer } from '@/components/Flyer';
 import { Button, T } from '@/components/ui';
 import { api } from '@/data/api';
 import { timeRange } from '@/data/events';
@@ -169,13 +169,7 @@ function EventCard({ e, busy, onPlan }: { e: CityEvent; busy: boolean; onPlan: (
   return (
     <View style={s.card}>
       <View>
-        {e.imageUrl ? (
-          <Image source={{ uri: e.imageUrl }} style={s.flyer} contentFit="cover" transition={200} accessibilityLabel={`Flyer for ${e.title}`} />
-        ) : (
-          <View style={[s.flyer, s.flyerEmpty]}>
-            <CalendarDays size={28} strokeWidth={1.5} color={color.accent} />
-          </View>
-        )}
+        <Flyer uri={e.imageUrl} label={e.title} />
         <View style={s.dateBadge}>
           <T style={s.dateMonth}>{d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase()}</T>
           <T style={s.dateDay}>{d.getDate()}</T>
@@ -302,8 +296,6 @@ const s = StyleSheet.create({
   segOn: { backgroundColor: color.surface, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   sectionHeader: { marginLeft: space.xs, marginTop: space.md, marginBottom: space.sm, textTransform: 'uppercase', fontSize: 12, letterSpacing: 0.4 },
   card: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle, overflow: 'hidden', marginBottom: space.lg },
-  flyer: { width: '100%', aspectRatio: 16 / 9, backgroundColor: color.chip },
-  flyerEmpty: { alignItems: 'center', justifyContent: 'center', aspectRatio: 3.2 },
   dateBadge: { position: 'absolute', top: space.md, left: space.md, backgroundColor: color.surface, borderRadius: 12, paddingHorizontal: space.sm, paddingVertical: 6, alignItems: 'center', minWidth: 50 },
   dateMonth: { fontFamily: font.bodyMedium, fontSize: 10, lineHeight: 12, letterSpacing: 0.5, color: color.accent },
   dateDay: { fontFamily: font.display, fontSize: 20, lineHeight: 24, color: color.ink },

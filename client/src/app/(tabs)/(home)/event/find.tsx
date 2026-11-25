@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   CalendarDays,
@@ -24,6 +23,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, LinearTransition, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming } from 'react-native-reanimated';
 
+import { Flyer } from '@/components/Flyer';
 import { DateTimeSheet, nextEvening, rangeLabel, type Range } from '@/components/DateTimeSheet';
 import { GOAL_OPTIONS, INDUSTRY_OPTIONS, OptionList, TileGrid } from '@/components/Options';
 import { Button, Card, ListGroup, ListRow, T } from '@/components/ui';
@@ -402,13 +402,7 @@ function Pulse({ delay }: { delay: number }) {
 function EventResult({ e, matching, saving, disabled, onPick }: { e: DiscoveredEvent; matching: boolean; saving: boolean; disabled: boolean; onPick: () => void }) {
   return (
     <View style={s.result}>
-      {e.imageUrl ? (
-        <Image source={{ uri: e.imageUrl }} style={s.flyer} contentFit="cover" transition={200} accessibilityLabel={`Flyer for ${e.title}`} />
-      ) : (
-        <View style={[s.flyer, s.flyerEmpty]}>
-          <CalendarDays size={28} strokeWidth={1.5} color={color.accent} />
-        </View>
-      )}
+      <Flyer uri={e.imageUrl} label={e.title} />
       <View style={s.resultBody}>
         <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start' }}>
           <View style={{ flex: 1, gap: 2 }}>
@@ -655,8 +649,6 @@ const s = StyleSheet.create({
   segItem: { flex: 1, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   segOn: { backgroundColor: color.surface, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   result: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle, overflow: 'hidden', marginBottom: space.lg },
-  flyer: { width: '100%', aspectRatio: 16 / 9, backgroundColor: color.chip },
-  flyerEmpty: { alignItems: 'center', justifyContent: 'center', aspectRatio: 3.2 },
   resultBody: { padding: space.lg, gap: space.sm },
   resultActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.xs },
   openBtn: { width: 52, height: 52, borderRadius: radius.pill, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' },
