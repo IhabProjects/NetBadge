@@ -14,6 +14,8 @@ import { ANNOUNCEMENT, REASONS } from '../lib/vocab.js';
 import type { ConsentEvidence, Segment } from '../types.js';
 
 export const CONSENT_WINDOW_SEC = 30;
+/** A voice label with this many words or fewer is treated as a fragment, not a third person. */
+export const FRAGMENT_WORDS = 3;
 
 export type Decision = 'agreed' | 'declined' | 'unclear';
 
@@ -129,8 +131,11 @@ export function decideConsent(segments: Segment[], suggestion: ConsentSuggestion
   // 2. Silence, noise or a single voice is never agreement.
   if (speakers.length < 2) return result('unclear', heard[0]?.text ?? '', speakers.length, speakers.length === 0 ? 'no_speech' : 'one_voice');
 
-  // 3. Every speaker heard needs their own verifiable yes.
+  // 3. Two people is the normal case: two different voices, each with their own verifiable yes.
+  //    Any other voice label must be a fragment (<= 3 words: usually one person split in two by the
+  //    speaker detector, or a passer-by); a third person who actually spoke still needs their own yes.
   const evidence: ConsentEvidence[] = [];
+  const missing: { sp: string; first: string; words: number }[] = [];
   for (const sp of speakers) {
     const own = heard.filter((s) => s.speaker === sp);
     const ownText = own.map((s) => s.text).join('\n');
@@ -141,17 +146,24 @@ export function decideConsent(segments: Segment[], suggestion: ConsentSuggestion
     } else {
       quote = own.find((s) => isYes(s.text))?.text;
     }
-    if (!quote) return result('unclear', own[0]!.text, speakers.length, suggestion ? 'model_missing_yes' : 'missing_yes');
-    evidence.push({ speaker: sp, quote, saidYes: true });
+    if (quote) evidence.push({ speaker: sp, quote, saidYes: true });
+    else missing.push({ sp, first: own[0]!.text, words: ownText.split(/\s+/).filter(Boolean).length });
+  }
+  const fragmentsOnly = missing.every((m) => m.words <= FRAGMENT_WORDS);
+  if (evidence.length < 2 || !fragmentsOnly) {
+    const m = missing.find((x) => x.words > FRAGMENT_WORDS) ?? missing[0];
+    return result('unclear', m?.first ?? heard[0]!.text, speakers.length, suggestion ? 'model_missing_yes' : 'missing_yes');
   }
 
-  // 4. With a model, agreed needs both the model and the code.
-  if (suggestion && suggestion.decision !== 'agreed') return result('unclear', suggestion.quote, speakers.length, 'model_not_agreed');
+  // 4. With a model, agreed needs both the model and the code. The model may answer "unclear" only
+  //    because of a fragment label; it still had to confirm each yes above, so that case counts.
+  if (suggestion && suggestion.decision !== 'agreed' && missing.length === 0) return result('unclear', suggestion.quote, speakers.length, 'model_not_agreed');
 
   // Agreement quote: the first yes heard in time order (usually the other person).
   const firstYes = heard.find((s) => evidence.some((e) => e.speaker === s.speaker && containsQuote(s.text, e.quote)));
   const agreementQuote = evidence.find((e) => e.speaker === firstYes?.speaker)?.quote ?? evidence[0]!.quote;
-  return result('agreed', agreementQuote, speakers.length, suggestion ? 'model_and_code' : 'code', evidence);
+  const basis = missing.length ? 'two_voices' : suggestion ? 'model_and_code' : 'code';
+  return result('agreed', agreementQuote, speakers.length, basis, evidence);
 }
 
 /** One voice in the live preview (phone recording only). */
@@ -178,13 +190,13 @@ export function liveConsent(segments: Segment[]): { voices: LiveVoice[]; decisio
 }
 
 /** Fast preview from plain text (no speakers): the first refusal, else the first yes, heard so far. */
-export function quickConsent(text: string): { said: 'yes' | 'no' | 'none'; quote: string } {
+export function quickConsent(text: string): { said: 'yes' | 'no' | 'none'; quote: string; yesCount: number } {
   const parts = text
     .split(/(?<=[.!?])\s+/)
     .map((p) => p.trim())
     .filter((p) => p && !isAnnouncement({ t: 0, speaker: 'Speaker A', text: p, confidence: null }));
   const no = parts.find((p) => isRefusal(p));
-  if (no) return { said: 'no', quote: no };
+  if (no) return { said: 'no', quote: no, yesCount: 0 };
   const yes = parts.filter((p) => isYes(p));
-  return yes.length ? { said: 'yes', quote: yes.join(' ') } : { said: 'none', quote: '' };
+  return yes.length ? { said: 'yes', quote: yes.join(' '), yesCount: yes.length } : { said: 'none', quote: '', yesCount: 0 };
 }

@@ -93,7 +93,8 @@ import { quickConsent } from '../src/pipeline/consent.js';
 describe('quickConsent (fast lane, words only)', () => {
   it('finds a yes, and a no wins over any yes', () => {
     expect(quickConsent('Sure, go ahead. Yes, fine by me.').said).toBe('yes');
-    expect(quickConsent('Yes. Actually no, I would rather not.')).toEqual({ said: 'no', quote: 'Actually no, I would rather not.' });
+    expect(quickConsent('Yes. Actually no, I would rather not.')).toEqual({ said: 'no', quote: 'Actually no, I would rather not.', yesCount: 0 });
+    expect(quickConsent('Yes, go ahead. Sure, fine by me.').yesCount).toBe(2);
     expect(quickConsent('So what do you do?').said).toBe('none');
   });
   it('ignores the announcement itself', () => {

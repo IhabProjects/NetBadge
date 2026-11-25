@@ -29,7 +29,7 @@ export const PHONE_RECORDING: RecordingOptions = {
 
 export type LiveVoice = { speaker: string; stance: 'yes' | 'no' | 'none'; quote: string; t: number };
 export type LiveResult = { voices: LiveVoice[]; decision: 'agreed' | 'declined' | 'unclear'; reason: string | null; basis: string };
-export type QuickResult = { said: 'yes' | 'no' | 'none'; quote: string };
+export type QuickResult = { said: 'yes' | 'no' | 'none'; quote: string; yesCount?: number };
 
 export const mimeFor = (uri: string) => (uri.endsWith('.wav') ? 'audio/wav' : uri.endsWith('.aac') ? 'audio/aac' : 'audio/mp4');
 

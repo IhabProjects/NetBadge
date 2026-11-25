@@ -48,5 +48,5 @@ Open: 7-image Higgsfield retry approved (9.75 cr) but blocked by daily limit (de
 ## Rules
 - Wait for "go" before every phase. Stop at every Higgsfield approval gate.
 - Green = "recording, everyone agreed" only. Never decorative.
-- FR7: "agreed" only with >=2 speakers and a clear yes from every one. Zero false "agreed".
+- FR7: "agreed" only with >=2 speakers each with their own clear yes; other voice labels must be fragments (<= 3 words). Zero false "agreed".
 - No recording kept without heard agreement (P3 stop rule).

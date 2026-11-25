@@ -98,3 +98,23 @@ describe('FR7 model suggestions are checked, never trusted', () => {
     expect(decideConsent(segs, { decision: 'declined', quote: 'I am uneasy about that', speakers: [] }).decision).toBe('declined');
   });
 });
+
+describe('two-person fast path', () => {
+  const seg = (t: number, speaker: string, text: string) => ({ t, speaker, text, confidence: 0.9 });
+  it('two voices saying yes are enough when the extra label is only a fragment', () => {
+    const r = decideConsent([seg(11, 'Speaker A', 'Yes, go ahead.'), seg(12, 'Speaker B', 'Sure, fine by me.'), seg(13, 'Speaker C', 'Mm.')], null);
+    expect(r.decision).toBe('agreed');
+    expect(r.basis).toBe('two_voices');
+  });
+  it('a third person who really spoke still needs their own yes', () => {
+    const r = decideConsent([seg(11, 'Speaker A', 'Yes, go ahead.'), seg(12, 'Speaker B', 'Sure.'), seg(14, 'Speaker C', 'Wait, what is this recording for exactly?')], null);
+    expect(r.decision).not.toBe('agreed');
+  });
+  it('any no still wins', () => {
+    const r = decideConsent([seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker B', 'Yes.'), seg(13, 'Speaker C', 'No.')], null);
+    expect(r.decision).toBe('declined');
+  });
+  it('one voice saying yes twice is still not two people', () => {
+    expect(decideConsent([seg(11, 'Speaker A', 'Yes.'), seg(14, 'Speaker A', 'Yes, sure.')], null).decision).toBe('unclear');
+  });
+});

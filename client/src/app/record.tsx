@@ -60,7 +60,7 @@ export default function Record() {
   const [wait, setWait] = useState(0);
   const [liveRes, setLiveRes] = useState<LiveResult | null>(null);
   const [quick, setQuick] = useState<QuickResult | null>(null);
-  const [liveState, setLiveState] = useState<'idle' | 'checking' | 'offline' | 'closed'>('idle');
+  const [liveState, setLiveState] = useState<'idle' | 'checking' | 'offline' | 'closed' | 'agreed'>('idle');
 
   // Live consent preview (phone only), two lanes after the announcement, until the 30 s window is heard:
   // fast = words only, every ~1.5 s, so a yes or a no shows as it is said; voices = speaker-labelled, back to back.
@@ -104,6 +104,13 @@ export default function Record() {
           if (done || !r) return;
           setLiveRes(r);
           if (r.decision === 'declined') declined();
+          else if (r.decision === 'agreed') {
+            // Two voices said yes: done. Stop checking so nothing distracts the conversation.
+            done = true;
+            setLiveState('agreed');
+            haptic.success();
+            AccessibilityInfo.announceForAccessibility('Everyone said yes. You are good to talk.');
+          }
         });
       }
     };
@@ -417,7 +424,7 @@ const BARS = 32;
  * Live consent strip (preview, phone only). Compact on purpose: people keep talking, the strip updates.
  * Words come first (fast lane), voices fill in when the slower speaker check returns.
  */
-function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: QuickResult | null; state: 'idle' | 'checking' | 'offline' | 'closed' }) {
+function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: QuickResult | null; state: 'idle' | 'checking' | 'offline' | 'closed' | 'agreed' }) {
   const voices = res?.voices ?? [];
   const no = res?.decision === 'declined' || quick?.said === 'no';
   const allYes = !no && res?.decision === 'agreed';
@@ -425,13 +432,15 @@ function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: Qui
   const status = no
     ? 'Someone said no'
     : allYes
-      ? `${voices.length} voices · all said yes`
+      ? `${yes} voices said yes · you’re good to talk`
       : state === 'offline'
         ? 'Checked after you stop (offline)'
         : voices.length >= 2
           ? `${yes} of ${voices.length} voices said yes`
-          : quick?.said === 'yes'
-            ? 'Heard a yes'
+          : (quick?.yesCount ?? 0) >= 2
+            ? 'Heard 2 yeses · confirming voices…'
+            : quick?.said === 'yes'
+              ? 'Heard a yes'
             : 'Listening for a yes';
   const heard = no ? (voices.find((v) => v.stance === 'no')?.quote ?? quick?.quote) : quick?.quote || voices.find((v) => v.stance === 'yes')?.quote;
   return (
@@ -440,7 +449,7 @@ function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: Qui
         {no ? (
           <X size={18} strokeWidth={2.25} color={color.onAccent} />
         ) : allYes ? (
-          <Check size={18} strokeWidth={2.25} color={color.accent} />
+          <View style={s.agreedDot} />
         ) : (
           <ShieldCheck size={18} strokeWidth={1.75} color={color.ink} />
         )}
@@ -466,7 +475,7 @@ function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: Qui
           ))}
         </View>
       ) : null}
-      {!no ? (
+      {!no && !allYes ? (
         <T variant="caption" color={color.secondary}>
           {state === 'closed' ? 'Consent window heard. ' : 'Keep talking. '}Checked again on the full recording after you stop.
         </T>
@@ -558,6 +567,7 @@ const s = StyleSheet.create({
   stageBar: { height: 4, borderRadius: 2, backgroundColor: color.borderSubtle },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   liveHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  agreedDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: color.agreed, marginHorizontal: 3 },
   strip: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle, padding: space.lg, gap: space.sm },
   stripNo: { backgroundColor: color.ink, borderColor: color.ink },
   voices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
