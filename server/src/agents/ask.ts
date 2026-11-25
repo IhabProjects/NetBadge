@@ -72,6 +72,12 @@ function tools(userId: string, data: Awaited<ReturnType<typeof load>>) {
         transcript: usable(c.p.transcript!).slice(0, 150).map((s) => `[${s.t}s] ${label(c, s.speaker)}: ${s.text}`),
       };
     },
+    upcoming_events: async () => {
+      const me = (await profileOf(userId)) as { city?: string };
+      if (!me.city) return { city: '', events: [] };
+      const rows = await prisma.cityEvent.findMany({ where: { city: me.city.trim().toLowerCase(), endsAt: { gte: new Date() } }, orderBy: { startsAt: 'asc' }, take: 20 });
+      return { city: me.city, events: rows.map((e) => ({ title: e.title, date: e.startsAt.toISOString(), venue: e.venue, organizer: e.organizer, url: e.url, theme: (e.brief as { theme?: string }).theme ?? '' })) };
+    },
     list_promises: () =>
       convs.flatMap((c) => (c.p.contact?.promises ?? []).map((p) => ({ conversationId: c.id, title: c.p.title, by: p.by, text: p.text, due: p.due, done: p.done, quote: p.quote }))),
     _userId: userId,
@@ -81,7 +87,7 @@ function tools(userId: string, data: Awaited<ReturnType<typeof load>>) {
 const AnswerSchema = z.object({ answer: z.string(), citations: z.array(z.object({ conversationId: z.string(), quote: z.string() })) });
 
 const SYSTEM_BASE = `You are NetBadge, the user's memory of the people they met at networking events.
-Answer only from the user's own data, using the tools. Be brief and specific. If nothing in the data answers the question, say so plainly; never stretch a person into a role they did not describe.
+Use the tools for anything about the user's own conversations, events, promises or upcoming events in their city. For general questions (networking advice, how to follow up, how to prepare for an event, what to say) answer helpfully from general knowledge, and say when an answer is general advice rather than from their data. Be brief and specific. Never invent what a person said; never stretch a person into a role they did not describe.
 When you state something someone said, cite it: conversationId + a quote copied character for character from that conversation's transcript.
 Never judge people by name, gender, age, origin or accent. Final answer: JSON {"answer": string, "citations": [{"conversationId", "quote"}]}.`;
 
@@ -99,6 +105,7 @@ const FN_TOOLS = [
   { type: 'function' as const, name: 'list_events', description: 'All events the user attended, newest first, with goal, theme and number of conversations.', parameters: { type: 'object', properties: {}, additionalProperties: false, required: [] }, strict: true },
   { type: 'function' as const, name: 'search', description: 'Keyword search over all transcripts, summaries and contact cards. Returns matching lines with conversation ids.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false }, strict: true },
   { type: 'function' as const, name: 'get_conversation', description: 'Full summary, contact card and transcript of one conversation.', parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false }, strict: true },
+  { type: 'function' as const, name: 'upcoming_events', description: 'Upcoming networking and startup events in the user\'s city (found by the weekly scout), with dates, venues and links.', parameters: { type: 'object', properties: {}, additionalProperties: false, required: [] }, strict: true },
   { type: 'function' as const, name: 'list_promises', description: 'Every promise made by the user or the people they met, with due dates and done status.', parameters: { type: 'object', properties: {}, additionalProperties: false, required: [] }, strict: true },
 ];
 
@@ -107,7 +114,6 @@ export async function ask(b: Brain, userId: string, question: string, history: T
   const me = await profileOf(userId);
   const SYSTEM = SYSTEM_BASE + (me.name ? `\nThe user is ${me.name}${me.headline ? ` (${me.headline})` : ''}. Lines labelled "me (the user)" are the user's own words: never describe the user as one of their contacts.` : '');
   const t = tools(userId, data);
-  if (data.convs.length === 0) return { answer: 'You have no recorded conversations yet.', citations: [], steps: [] };
 
   if (b.vendor === 'openai' && config.OPENAI_API_KEY && canSpend('mini', 3)) {
     try {
@@ -136,9 +142,9 @@ export async function ask(b: Brain, userId: string, question: string, history: T
         for (const c of calls) {
           if (c.type !== 'function_call') continue;
           const args = JSON.parse(c.arguments || '{}');
-          steps.push(c.name === 'search' ? `Searched “${args.query}”` : c.name === 'get_conversation' ? 'Read a conversation' : c.name === 'list_events' ? 'Listed your events' : 'Checked promises');
+          steps.push(c.name === 'search' ? `Searched “${args.query}”` : c.name === 'get_conversation' ? 'Read a conversation' : c.name === 'list_events' ? 'Listed your events' : c.name === 'upcoming_events' ? 'Checked upcoming events' : 'Checked promises');
           const fn = t[c.name as keyof typeof t];
-          const out = typeof fn === 'function' ? (fn as (a: unknown) => unknown)(args) : { error: 'unknown_tool' };
+          const out = typeof fn === 'function' ? await (fn as (a: unknown) => unknown)(args) : { error: 'unknown_tool' };
           input.push({ type: 'function_call_output', call_id: c.call_id, output: JSON.stringify(out).slice(0, 30000) });
         }
       }
@@ -200,16 +206,11 @@ export function partialAnswer(buf: string): string {
 }
 
 const STEP_LABEL = (name: string, args: { query?: string }) =>
-  name === 'search' ? `Searched “${args.query ?? ''}”` : name === 'get_conversation' ? 'Read a conversation' : name === 'list_events' ? 'Listed your events' : 'Checked promises';
+  name === 'search' ? `Searched “${args.query ?? ''}”` : name === 'get_conversation' ? 'Read a conversation' : name === 'list_events' ? 'Listed your events' : name === 'upcoming_events' ? 'Checked upcoming events' : 'Checked promises';
 
 /** Same agent as ask(), streamed: steps as the model calls tools, then the answer text as it is written. */
 export async function askStream(b: Brain, userId: string, question: string, history: Turn[], emit: (e: AskEvent) => void, signal: AbortSignal): Promise<void> {
   const data = await load(userId);
-  if (data.convs.length === 0) {
-    emit({ type: 'delta', text: 'You have no recorded conversations yet.' });
-    emit({ type: 'done', answer: { answer: 'You have no recorded conversations yet.', citations: [], steps: [] } });
-    return;
-  }
   const me = await profileOf(userId);
   const system = SYSTEM_BASE + (me.name ? `\nThe user is ${me.name}${me.headline ? ` (${me.headline})` : ''}. Lines labelled "me (the user)" are the user's own words: never describe the user as one of their contacts.` : '');
   const t = tools(userId, data);
@@ -267,7 +268,7 @@ export async function askStream(b: Brain, userId: string, question: string, hist
         steps.push(label);
         emit({ type: 'step', label });
         const fn = t[c.name as keyof typeof t];
-        const out = typeof fn === 'function' ? (fn as (a: unknown) => unknown)(args) : { error: 'unknown_tool' };
+        const out = typeof fn === 'function' ? await (fn as (a: unknown) => unknown)(args) : { error: 'unknown_tool' };
         input.push({ type: 'function_call_output', call_id: c.call_id, output: JSON.stringify(out).slice(0, 30000) });
       }
     }
