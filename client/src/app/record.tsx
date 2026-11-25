@@ -26,7 +26,7 @@ import { haptic } from '@/theme/platform';
 
 type Phase = 'starting' | 'announcing' | 'recording' | 'checking' | 'queued' | 'deleted' | 'denied';
 /** Length of assets/audio/announce.m4a (firmware/tools/make_prompts.sh). */
-const ANNOUNCE_MS = 11300;
+const ANNOUNCE_MS = 9978; // length of assets/audio/announce.m4a (npm run prompts in server/)
 const CHECK_STEPS = ['Saved on the phone', 'Uploaded', 'Checking that everyone said yes'];
 
 /**

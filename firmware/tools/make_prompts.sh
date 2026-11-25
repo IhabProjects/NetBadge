@@ -1,4 +1,5 @@
 #!/bin/sh
+# Offline fallback (macOS say). The shipped prompts come from OpenAI TTS: `cd server && npm run prompts`.
 # Builds the two spoken prompts (FR3, FR5) for the badge (raw 16 kHz s16le, embedded in flash)
 # and for the phone virtual badge (m4a). Re-run after changing the wording. macOS `say` + ffmpeg.
 set -eu
