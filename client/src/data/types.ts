@@ -117,3 +117,24 @@ export type TransferState =
   | { status: 'idle' }
   | { status: 'transferring'; done: number; total: number }
   | { status: 'queued'; count: number }; // offline: waiting for internet (FR11)
+
+/** Weekly scout catalog for the user's city (home → Discover). */
+export type CityEvent = {
+  id: string;
+  title: string;
+  startsAt: number;
+  endsAt: number;
+  venue: string;
+  url: string;
+  imageUrl: string;
+  organizer: string;
+  confidence: 'high' | 'medium' | 'low';
+  theme: string;
+  summary: string;
+  topics: string[];
+  /** Topics that match the user's interests. */
+  matches: string[];
+  /** Set when the user already plans to go. */
+  plannedEventId: string | null;
+};
+export type DiscoverFeed = { city: string; scannedAt: number | null; scanning: boolean; events: CityEvent[] };

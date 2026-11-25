@@ -35,6 +35,8 @@ const pick = (allowed: readonly string[], max: number) =>
 const ProfileBody = z.object({
   name: z.string().max(120).default(''),
   headline: z.string().max(220).default(''),
+  /** Home city: the weekly scout finds upcoming events there. */
+  city: z.string().max(100).default(''),
   linkedinUrl: z.string().max(300).default(''),
   linkedinPdf: z.object({ name: z.string().max(200), size: z.number().optional() }).nullable().default(null),
   industries: pick(INDUSTRIES, 3).default([]),

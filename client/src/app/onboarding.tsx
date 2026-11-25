@@ -302,6 +302,19 @@ function You({ draft, set }: { draft: Profile; set: (p: Partial<Profile>) => voi
         />
       </Field>
 
+      <Field label="City" hint="For events near you">
+        <TextInput
+          value={draft.city}
+          onChangeText={(city) => set({ city })}
+          placeholder="Casablanca"
+          placeholderTextColor={color.slate}
+          autoComplete="postal-address-locality"
+          textContentType="addressCity"
+          style={[s.inputWrap, s.input]}
+          accessibilityLabel="City"
+        />
+      </Field>
+
       <View style={s.pdfCard}>
         {draft.linkedinPdf ? (
           <View style={s.pdfRow}>

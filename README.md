@@ -20,19 +20,21 @@
 ## Contents
 
 1. [What it is](#what-it-is)
-2. [How it works](#how-it-works)
-3. [Architecture](#architecture)
-4. [AI workflows](#ai-workflows)
-5. [Privacy and compliance](#privacy-and-compliance)
-6. [Evaluation results](#evaluation-results)
-7. [Data model](#data-model)
-8. [API](#api)
-9. [Badge firmware and Bluetooth protocol](#badge-firmware-and-bluetooth-protocol)
-10. [Getting started](#getting-started)
-11. [Repository layout](#repository-layout)
-12. [Testing](#testing)
-13. [Roadmap](#roadmap)
-14. [Team](#team)
+2. [App tour](#app-tour)
+3. [How it works](#how-it-works)
+4. [Architecture](#architecture)
+5. [AI workflows](#ai-workflows)
+6. [Privacy and compliance](#privacy-and-compliance)
+7. [Evaluation results](#evaluation-results)
+8. [Data model](#data-model)
+9. [API](#api)
+10. [Badge firmware and Bluetooth protocol](#badge-firmware-and-bluetooth-protocol)
+11. [Getting started](#getting-started)
+12. [Repository layout](#repository-layout)
+13. [Testing](#testing)
+14. [What has been built](#what-has-been-built)
+15. [Roadmap](#roadmap)
+16. [Team](#team)
 
 ---
 
@@ -47,12 +49,6 @@ Entrepreneurs meet dozens of people at startup events and forget most of what wa
 
 **Consent comes first.** Under Moroccan Law 09-08, a conversation is kept only if every voice heard says yes. Anything else is deleted and shown as **Not recorded** with the time and reason only. The system is built so that a wrong "agreed" never happens: the AI model can only suggest a decision, and the code has the final say.
 
-<p align="center">
-  <img src="docs/screenshots/recording.png" width="260" alt="Recording screen">
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/conversations.png" width="260" alt="Conversations screen">
-</p>
-
 ### Key features
 
 - **One-press capture** on the badge, or with the phone microphone when the badge is not at hand.
@@ -61,8 +57,31 @@ Entrepreneurs meet dozens of people at startup events and forget most of what wa
 - **Cloud consent check** of the first 30 seconds. Each speaker needs their own audible yes.
 - **Grounded summaries.** Every point cites words from the transcript and opens the transcript at that moment. Points without a source are dropped.
 - **Offline-first.** Recordings wait safely on the phone and upload when the phone is back online. The badge deletes a file only after the phone confirms it arrived intact (CRC-32).
-- **Agentic after the event.** Conversations are grouped into events automatically, and the event's details are found from your calendar or the web. People are ranked against your goal with the words that justify it. A follow-up is drafted in one tap with a real detail from the talk. You can also ask questions across everything you heard.
+- **Live consent check (phone).** While the phone records, a fast pass shows each yes or no within about 2 seconds. A second pass labels every voice. If someone says no, the main button becomes **Delete now**.
+- **Events, ready before you look.** Every week a scout agent searches the city in each user's profile (Luma, Meetup, Eventbrite, incubators, universities, LinkedIn) and fills the **Discover** tab with upcoming events and their flyers. One tap, **Plan to go**, adds an event with its brief.
+- **Find any event.** Search a city by field and keyword: four search agents run in parallel and results arrive one by one, flyers first. You can also pick an entry from your calendar, or add an event yourself with a custom date and time sheet.
+- **Agentic after the event.** Conversations are grouped into events automatically. Contact cards record who the person is, what they need and offer, and what each side promised. People are ranked against your goal, with the words that justify it. A follow-up (LinkedIn, email or WhatsApp, in English or French) is drafted with a real detail from the talk.
+- **Ask NetBadge.** A chat agent searches your own events and conversations and answers as it types, with quotes you can open. It supports chat history, stop, regenerate, copy and feedback. Chats stay on the phone.
 - **Privacy by default.** Audio is encrypted at rest and deleted as soon as it has been processed. Analytics events never contain content.
+
+---
+
+## App tour
+
+| Events home | Discover (weekly scout) | Event · follow up first |
+|---|---|---|
+| <img src="docs/screenshots/events.png" width="240" alt="Events home"> | <img src="docs/screenshots/discover.png" width="240" alt="Discover"> | <img src="docs/screenshots/event-ranking.png" width="240" alt="Event ranking"> |
+| Your events, open promises and the top of the latest ranking. | Upcoming events in your city with flyers, "For you" matches, **Plan to go**. | People ranked against your goal, each with the quote and the time it was said. |
+
+| Follow-up drafter | Find an event | Live search |
+|---|---|---|
+| <img src="docs/screenshots/follow-up.png" width="240" alt="Follow-up"> | <img src="docs/screenshots/find-event.png" width="240" alt="Find an event"> | <img src="docs/screenshots/search-live.png" width="240" alt="Live search"> |
+| LinkedIn, email or WhatsApp, English or French, built on what they said. | Discover by city, field and keyword; pick from your calendar; or add your own. | Four search agents in parallel, results stream in, flyers first. |
+
+| Search results | Recording with live consent | Ask NetBadge |
+|---|---|---|
+| <img src="docs/screenshots/search-results.png" width="240" alt="Search results"> | <img src="docs/screenshots/recording.png" width="240" alt="Recording"> | <img src="docs/screenshots/ask.png" width="240" alt="Ask"> |
+| Real events with their flyers; **Show more** loads another page. | Announcement, consent window, mic level, one-tap stop or delete. | A chat over your own conversations, with streamed answers and citations. |
 
 ---
 
@@ -199,22 +218,31 @@ flowchart TD
 
 ### Live consent preview (phone recordings only)
 
-While the phone records, the app sends the audio so far to `/v1/live/consent` every few seconds during the first ~36 s. The server labels the voices, applies the same code rules, and returns each voice with what it said. The screen shows **Voice 1 · said yes "Yes, go ahead"**, **Voice 2 · no yes yet**, and so on. If someone says no, the main button becomes **Delete now**.
+While the phone records, the app checks the first ~36 s with two parallel lanes, so the conversation is never held up:
+
+- **Fast lane, every ~1.5 s:** words only (`gpt-4o-mini-transcribe`), so a **yes** or a **no** appears within about 2 seconds of being said.
+- **Voices lane, back to back:** speaker-labelled transcription fills in each voice (**Voice 1 ✓ · Voice 2 …**).
+
+The announcement is skipped (`skip` seconds), so each check sends less audio. The screen shows one compact status line: "Listening for a yes", "Heard a yes", "2 voices · all said yes" or "Someone said no". If someone says no, the main button becomes **Delete now**.
 
 ```mermaid
 sequenceDiagram
     participant App as Phone (recording)
     participant S as Server
-    participant STT as Speech-to-text (diarized)
-    loop every ~4 s until 36 s, or until someone says no
-        App->>S: POST /v1/live/consent (WAV / AAC-ADTS so far)
-        S->>S: Fix the growing WAV header, ffmpeg → 16 kHz
-        S->>STT: Transcribe with speaker labels
-        STT-->>S: Segments
-        S->>S: Remove announcement, per-voice yes / no / none
+    participant F as Fast STT (words)
+    participant D as Diarized STT (voices)
+    par every ~1.5 s
+        App->>S: POST /v1/live/consent?mode=fast&skip=10
+        S->>F: audio after the announcement
+        F-->>S: text
+        S-->>App: said: yes / no / none + quote
+    and back to back
+        App->>S: POST /v1/live/consent?mode=voices&skip=10
+        S->>D: audio after the announcement
+        D-->>S: segments with speakers
         S-->>App: voices[], preview decision
-        Note over S: Audio exists only in a temp dir for this call
     end
+    Note over S: Audio exists only in a temp dir for each call
     App->>S: Stop → full upload → the real decision
 ```
 
@@ -301,11 +329,12 @@ flowchart TB
 |---|---|---|---|
 | Contact card | Transcript + your profile (to tell which voice is you) | Name, role, company, needs, offers, promises with due dates | Every item's quote must be found word for word. Names, emails and phone numbers are kept only if said out loud. Needs and offers must come from the other person's words. |
 | Event finder | Calendar entry, pasted link (page is read), a few words, city, time | 1–3 candidate events with a brief (theme, organizers, speakers, audience, sources) | Nothing is saved until the user picks one. URLs must be real pages. |
-| Discover | City (from GPS or typed), time window, fields, keyword | Up to 12 real events with flyers | The flyer is the page's own `og:image`. Results outside the time window are dropped. Duplicates are removed. |
+| Discover | City (from GPS or typed), time window, fields, keyword | Events with flyers, streamed as 4 search lanes finish; more pages on request | The flyer is the page's own `og:image`. Results outside the time window are dropped. Duplicates are removed across lanes and pages. |
+| Weekly scout | Every city in users' profiles, next 30 days | A shared catalog of upcoming events per city (Discover tab) | Runs weekly. Same-day duplicates (same link, venue or title) are merged, keeping the copy with a flyer. "For you" needs 2 of your topics, or one of your industries named in the event. |
 | Ranking (PRD N4) | Event goal, contact cards, summaries, transcripts | Ranked people, each with a reason, a quote and its time, plus "Not enough to rank" | The quote must be the other person's words, word for word, or that person is not ranked. With no model the agent abstains and never invents an order. The prompt forbids ranking on name, gender, age, origin or accent. |
 | Follow-up drafter (PRD N5) | Channel, language (EN/FR), contact card, event, goal | An editable draft and the detail it rests on | The detail must be real, or the drafter retries once and then falls back to a template. Channel limits are enforced (LinkedIn 300 characters). |
 | Prep | Event brief, goal, profile | Pitch, who to look for, openers, questions | Advice only. It is shown as suggestions. |
-| Ask NetBadge | A question and chat history | An answer with citations | With OpenAI the model plans its own calls (`list_events`, `search`, `get_conversation`, `list_promises`), up to 6 steps. Only citations whose quote exists are kept. |
+| Ask NetBadge | A question and chat history | A streamed answer with citations | With OpenAI the model plans its own calls (`list_events`, `search`, `get_conversation`, `list_promises`), up to 6 steps. The answer streams as it is written. Only citations whose quote exists are kept. It knows which voice is the user, so it never lists you as a contact. |
 
 ```mermaid
 sequenceDiagram
@@ -314,16 +343,37 @@ sequenceDiagram
     participant S as Server
     participant M as Model (gpt-5.5)
     U->>App: "Who should I send my deck to?"
-    App->>S: POST /v1/ask
+    App->>S: POST /v1/ask/stream (server-sent events)
     loop up to 6 steps, chosen by the model
         S->>M: question + tools
         M-->>S: call search("deck") / get_conversation(id) / list_promises()
+        S-->>App: step "Checked promises"
         S->>S: run the tool on the user's own data only
     end
-    M-->>S: answer + citations
+    M-->>S: answer tokens (JSON, streamed)
+    S-->>App: delta "Send your deck to…" (read from the partial JSON)
     S->>S: keep citations whose quote is in that transcript
-    S-->>App: answer, citations (open the transcript at that second)
+    S-->>App: done: answer + citations (open the transcript at that second)
 ```
+
+On a real account the first step arrives in about 3 s and the first words in about 4 s. Stopping in the app closes the stream, which cancels the model call.
+
+### 6. Weekly scout: Discover is full before you look
+
+```mermaid
+flowchart LR
+    T["Every 6 h: which user cities<br/>were not searched for 7 days?"] --> C["City from each profile<br/>(Rabat, Casablanca, …)"]
+    C --> L1["Luma & Meetup"]
+    C --> L2["Eventbrite & ticketing"]
+    C --> L3["Incubators & universities"]
+    C --> L4["LinkedIn & organizers"]
+    L1 & L2 & L3 & L4 --> F["Flyer = page og:image<br/>dedupe · drop past events"]
+    F --> DB[("CityEvent catalog<br/>public data only")]
+    DB --> UI["Discover tab<br/>flyers first · For you · Plan to go"]
+    UI -->|Plan to go| E["Your event<br/>with brief + suggested goal"]
+```
+
+A city nobody has searched yet is searched the first time someone opens Discover. A user can search again at most once an hour per city.
 
 ### Provider abstraction
 
@@ -395,11 +445,12 @@ erDiagram
     Recording ||--o| Conversation : "decided as"
     User ||--o{ Log : logs
     Conversation ||--o{ Log : "referenced by"
+    CityEvent }o--|| CityScan : "found by"
 
     User {
         string id PK
         string tokenHash UK "sha256 of bearer token"
-        json profile "name, headline, interests"
+        json profile "name, headline, city, interests"
         boolean keepAfterPilot
     }
     Recording {
@@ -435,6 +486,20 @@ erDiagram
         string kind "upload_received, summary_ready, …"
         json data "numbers and codes only"
     }
+    CityEvent {
+        string id PK
+        string city "lower-case city"
+        string key "normalised link or title"
+        string title
+        datetime startsAt
+        string imageUrl "flyer (og:image)"
+        json brief "theme, topics, organizers, sources"
+    }
+    CityScan {
+        string city PK
+        string status "idle | scanning | failed"
+        datetime scannedAt
+    }
 ```
 
 ---
@@ -458,8 +523,11 @@ All `/v1` routes need `Authorization: Bearer <token>`, except `register`.
 | `PUT` | `/v1/conversations/:id/event` | Move a conversation to another event |
 | `POST` | `/v1/conversations/:id/followup` · `/followup/sent` | Draft a follow-up · log that it was sent (PRD metric) |
 | `GET` `PUT` | `/v1/promises` · `/v1/conversations/:id/promises/:i` | Promises tracker |
-| `POST` | `/v1/ask` | Ask NetBadge |
-| `POST` | `/v1/live/consent` | Live consent preview for a phone recording in progress (audio not stored) |
+| `POST` | `/v1/ask` · `/v1/ask/stream` | Ask NetBadge (JSON, or server-sent events: `step`, `delta`, `done`, `error`) |
+| `POST` | `/v1/ask/feedback` | Thumbs up or down on an answer (number only) |
+| `GET` | `/v1/discover` | Upcoming events in the user's city from the weekly scout, with "For you" and "planned" flags |
+| `POST` | `/v1/discover/refresh` · `/v1/discover/:id/plan` | Search the city again (at most once an hour) · add a catalog event to my events |
+| `POST` | `/v1/live/consent?mode=fast\|voices&skip=s` | Live consent preview for a phone recording in progress: words (fast) or voices (audio not stored) |
 | `GET` | `/v1/conversations` · `/:id` | Finished conversations, newest first |
 | `DELETE` | `/v1/conversations/:id` | Delete everything for that conversation |
 | `POST` | `/v1/conversations/:id/ratings` | 1–5 rating for the transcript or summary |
@@ -559,6 +627,12 @@ pio run -t upload && pio device monitor
 | `EXPO_PUBLIC_API_URL` | client | Server address as the phone sees it |
 | `EXPO_PUBLIC_API_TOKEN` | client | Optional dev sign-in token |
 
+### Open it on your iPhone (Expo Go)
+
+1. Phone and computer on the same Wi-Fi. Server running (`npm run dev`).
+2. `cd client && npx expo start --go`, then scan the QR code with the iPhone camera. It opens in Expo Go.
+3. Everything works in Expo Go except the badge (Bluetooth needs a development build).
+
 ---
 
 ## Repository layout
@@ -568,8 +642,10 @@ NetBadge/
 ├── client/            Expo app: routes (src/app), BLE link (src/badge), upload queue + store (src/data), design system
 ├── server/            Fastify API, pipeline (consent, summary, audio), providers, Prisma schema, evals, tests
 │   ├── src/pipeline/  consent.ts · summary.ts · run.ts · audio.ts
-│   ├── src/providers/ stt.ts (OpenAI diarize + whisper) · llm.ts (OpenAI / Anthropic / rules)
-│   ├── evals/         consent · summary · audio · judge calibration · pilot metrics
+│   ├── src/agents/    contact · rank · followup · finder (find + discover lanes) · scout (weekly) · prep · ask (tools + streaming) · library (events)
+│   ├── src/routes/    agentic.ts (events, discover, ranking, follow-ups, promises, ask)
+│   ├── src/providers/ stt.ts (OpenAI diarize + whisper + fast) · llm.ts (OpenAI / Anthropic / rules)
+│   ├── evals/         consent · summary · audio · agents-e2e · judge calibration · pilot metrics
 │   └── scripts/       purge · seed-user · make-prompts (TTS)
 ├── firmware/          ESP32-S3 badge: recording, ADPCM, BLE transfer, prompts, host tests
 ├── design/            Brand lock, tokens, brand brief
@@ -583,7 +659,8 @@ NetBadge/
 
 | Command | What it proves |
 |---|---|
-| `cd server && npm run check` | Type check + 71 tests: consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep |
+| `cd server && npm run check` | Type check + 87 tests: consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep, live consent (fast and voices), agents dropping invented quotes/names/emails, ranking abstention, follow-up fallback, events grouping, discover jobs, scout catalog and dedupe, Ask streaming |
+| `cd server && npm run eval:agents -- --token <t>` | Spoken conversations (TTS) through the real pipeline, then every agent: grouping, contact cards, ranking, drafts, promises, Ask, finder, prep |
 | `cd server && npm run eval:consent` | Consent decision against SRD criteria C1–C5 over 100 runs |
 | `cd server && npm run eval:summary` | Grounding, length, timestamps, "not enough to summarise" |
 | `cd server && npm run eval:audio` | Spoken clips through real speech-to-text into the consent decision |
@@ -593,6 +670,24 @@ NetBadge/
 | `cd firmware && ./test/host/run.sh` | ADPCM quality (SNR > 20 dB), WAV header, CRC-32 equals zlib |
 
 Manual hardware tests TC-01 to TC-05 (agreed, declined, double-press delete, offline transfer, delete): [docs/tests.md](docs/tests.md).
+
+---
+
+## What has been built
+
+| Area | Delivered |
+|---|---|
+| Brand and design | Brand lock, palette, logo and lockups, design tokens, premium structured UI (grouped lists, tiles, sheets, haptics, undo) |
+| Badge firmware | ESP32-S3: one-press recording with announcement, double-press delete with spoken confirmation, IMA ADPCM WAV on microSD, single-bond BLE, resumable transfer, CRC-checked delete; host tests |
+| Spoken prompts | Announcement and "Recording deleted" with OpenAI TTS (`npm run prompts`), 9.9 s, verified by transcribing them back |
+| Server | Fastify + Prisma + Postgres: idempotent CRC-checked uploads, encrypted audio and payloads, resumable pipeline, 1-hour sweep, owner-only access, content-free logs, purge |
+| Consent (FR7) | Model suggests, code decides; refusal lexicon; one yes per voice; announcement fragments ignored; live preview with fast + voices lanes |
+| Transcripts and summaries | Diarized transcript with confidence, grounded 3-part summaries that describe the other person |
+| Events | Auto-grouping by time, event finder (calendar / link / web), Discover with parallel lanes and flyers, weekly city scout, add your own with a custom date-time sheet, prep |
+| People and follow-up | Contact cards, ranking against the event goal, follow-up drafts in 3 channels and 2 languages, promises tracker, move between events |
+| Ask NetBadge | Tool-using agent, streamed answers, chat history on the phone, stop / regenerate / copy / feedback, citations |
+| App | Events / Ask / Badge / You tabs, phone-mic recording with live consent, badge pairing and transfer, offline upload queue, ratings, profile with city |
+| Quality | 87 server tests, client checks, consent / summary / audio / agents evals, manual hardware test plan |
 
 ---
 
@@ -607,6 +702,9 @@ Manual hardware tests TC-01 to TC-05 (agreed, declined, double-press delete, off
 - [ ] Darija and French transcription
 - [x] Events as the home screen; finder, discover (with flyers) and prep agents
 - [x] Ranking against the event goal and drafted follow-ups (PRD N4, N5), contact cards, promises, Ask NetBadge
+- [x] Weekly city scout and Discover tab; streamed Ask chat; two-lane live consent
+- [ ] Push notification when the scout finds a "For you" event
+- [ ] Badge-side consent check before upload (SRD future work)
 
 ---
 

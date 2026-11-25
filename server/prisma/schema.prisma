@@ -140,3 +140,37 @@ model Log {
   @@index([kind, at])
   @@map("Event")
 }
+
+/// Public events found by the weekly scout agent, per city. Shared catalog: no user data in here.
+model CityEvent {
+  id         String   @id @default(cuid())
+  /// Lower-case city name the scout searched.
+  city       String
+  /// Normalised URL or title: one row per event per city.
+  key        String
+  title      String
+  startsAt   DateTime
+  endsAt     DateTime
+  venue      String   @default("")
+  url        String   @default("")
+  imageUrl   String   @default("")
+  organizer  String   @default("")
+  confidence String   @default("medium")
+  /// theme, summary, organizers, speakers, topics, audience, sources
+  brief      Json
+  lane       String
+  foundAt    DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([city, key])
+  @@index([city, startsAt])
+}
+
+/// When the scout last searched a city.
+model CityScan {
+  city      String   @id
+  status    String   @default("idle")
+  found     Int      @default(0)
+  scannedAt DateTime?
+  startedAt DateTime?
+}

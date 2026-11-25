@@ -241,3 +241,55 @@ describe('Ask streaming', () => {
     await app.close();
   });
 });
+
+describe('discover catalog (weekly scout)', () => {
+  it('lists upcoming events in the user city, flags interests, and plans one once', async () => {
+    const app = await buildApp({ stt: new ScriptStt([AGREED]), llm: new RulesLlm() });
+    const t = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>().token;
+    const h = { authorization: `Bearer ${t}` };
+    await app.inject({ method: 'PUT', url: '/v1/profile', headers: h, payload: { name: 'Test', city: 'Testville', industries: ['Fintech'], topics: ['AI', 'Product'] } });
+    const soon = Date.now() + 2 * 86_400_000;
+    await prisma.cityEvent.deleteMany({ where: { city: 'testville' } });
+    await prisma.cityEvent.createMany({
+      data: [
+        { city: 'testville', key: 'a', title: 'AI founders night', startsAt: new Date(soon), endsAt: new Date(soon + 3 * 3600_000), url: 'https://example.com/a', lane: 'community', brief: { theme: 'AI', topics: ['AI', 'Product'], suggestedGoal: 'Find partners', sources: [] } },
+        { city: 'testville', key: 'b', title: 'Past meetup', startsAt: new Date(Date.now() - 5 * 86_400_000), endsAt: new Date(Date.now() - 5 * 86_400_000), lane: 'community', brief: { topics: [] } },
+      ],
+    });
+    await prisma.cityScan.upsert({ where: { city: 'testville' }, create: { city: 'testville', scannedAt: new Date() }, update: { scannedAt: new Date(), status: 'idle' } });
+
+    const d = (await app.inject({ method: 'GET', url: '/v1/discover', headers: h })).json<{ city: string; events: { id: string; title: string; matches: string[]; plannedEventId: string | null }[] }>();
+    expect(d.city).toBe('Testville');
+    expect(d.events.map((e) => e.title)).toEqual(['AI founders night']);
+    expect(d.events[0]!.matches).toEqual(['AI', 'Product']);
+    expect(d.events[0]!.plannedEventId).toBeNull();
+
+    const p1 = (await app.inject({ method: 'POST', url: `/v1/discover/${d.events[0]!.id}/plan`, headers: h })).json<{ id: string }>();
+    const p2 = (await app.inject({ method: 'POST', url: `/v1/discover/${d.events[0]!.id}/plan`, headers: h })).json<{ id: string }>();
+    expect(p2.id).toBe(p1.id);
+    const ev = (await app.inject({ method: 'GET', url: `/v1/events/${p1.id}`, headers: h })).json<{ goal: string; source: string; brief: { theme: string } }>();
+    expect(ev).toMatchObject({ goal: 'Find partners', source: 'web' });
+    expect(ev.brief.theme).toBe('AI');
+    const again = (await app.inject({ method: 'GET', url: '/v1/discover', headers: h })).json<{ events: { plannedEventId: string | null }[] }>();
+    expect(again.events[0]!.plannedEventId).toBe(p1.id);
+    await app.close();
+  });
+});
+
+import { dedupeEvents } from '../src/agents/scout.js';
+
+describe('scout dedupe', () => {
+  it('merges the same event found twice (link, venue or title), keeps the one with a flyer', () => {
+    const d = new Date('2026-12-01T17:00:00Z');
+    const base = { startsAt: d, url: '', imageUrl: '', confidence: 'medium', venue: '' };
+    const out = dedupeEvents([
+      { ...base, title: 'Masterclass Agile approach — Technopark Rabat', venue: 'Technopark Rabat, Rabat' },
+      { ...base, title: 'Approche Agile : de l’idée à la valeur', venue: 'Technopark Rabat', imageUrl: 'https://x/y.jpg' },
+      { ...base, title: 'AI founders night', url: 'https://lu.ma/a' },
+      { ...base, title: 'AI Founders Night Rabat', url: 'https://lu.ma/b' },
+      { ...base, title: 'Other event', startsAt: new Date('2026-12-02T17:00:00Z') },
+    ]);
+    expect(out).toHaveLength(3);
+    expect(out[0]!.imageUrl).toBe('https://x/y.jpg');
+  });
+});

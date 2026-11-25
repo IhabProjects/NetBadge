@@ -175,7 +175,8 @@ function Discover({ matching, at, initialCity, autoStart, saving, onPick }: { ma
           shown = j.events.length + keep.length;
           haptic.tap();
         }
-        setEvents([...keep, ...j.events]);
+        // Flyers first within each page, then by date.
+        setEvents([...keep, ...[...j.events].sort((a, b) => Number(!!b.imageUrl) - Number(!!a.imageUrl) || a.startsAt - b.startsAt)]);
         setLanes(j.lanes);
         if (j.done) {
           setDone(true);

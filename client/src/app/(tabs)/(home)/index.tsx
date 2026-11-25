@@ -1,10 +1,11 @@
-import { router, Stack } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { ArrowUpRight, CalendarPlus, CalendarSearch, ChevronRight, ListChecks, Sparkles } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import { ConversationRow, RowGroup, RowSep } from '@/components/ConversationRow';
+import { DiscoverFeed } from '@/components/DiscoverFeed';
 import { EmptyState, ErrorState, ListSkeleton, OfflineBanner } from '@/components/States';
 import { ListGroup, ListRow, Pill, T } from '@/components/ui';
 import { api } from '@/data/api';
@@ -23,6 +24,8 @@ import { haptic, isIOS } from '@/theme/platform';
 export default function Events() {
   const { events, conversations, refresh, status, load, online } = useStore();
   const [query, setQuery] = useState('');
+  const { view: viewParam } = useLocalSearchParams<{ view?: string }>();
+  const [view, setView] = useState<'mine' | 'discover'>(viewParam === 'discover' ? 'discover' : 'mine');
   const [refreshing, setRefreshing] = useState(false);
   const ranking = useRef(new Set<string>());
 
@@ -91,7 +94,35 @@ export default function Events() {
         ) : null}
         {status === 'error' && events.length === 0 ? <ErrorState body="We could not load your events. They are safe; check your connection." onRetry={load} /> : null}
 
-        {q ? (
+        {!q ? (
+          <View style={s.viewSeg} accessibilityRole="tablist">
+            {(
+              [
+                ['mine', 'My events'],
+                ['discover', 'Discover'],
+              ] as const
+            ).map(([k, label]) => (
+              <Pressable
+                key={k}
+                onPress={() => {
+                  haptic.tap();
+                  setView(k);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: view === k }}
+                style={[s.viewSegItem, view === k && s.viewSegOn]}
+              >
+                <T variant="label" color={view === k ? color.ink : color.secondary}>
+                  {label}
+                </T>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        {!q && view === 'discover' ? (
+          <DiscoverFeed />
+        ) : q ? (
           matches.length ? (
             <RowGroup>
               {matches.map((c, i) => (
@@ -322,6 +353,9 @@ const s = StyleSheet.create({
     elevation: 4,
   },
   fabDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: color.onAccent },
+  viewSeg: { flexDirection: 'row', backgroundColor: color.chip, borderRadius: 10, padding: 2, marginBottom: space.lg },
+  viewSegItem: { flex: 1, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  viewSegOn: { backgroundColor: color.surface, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   focus: { backgroundColor: color.accent, borderRadius: radius.sheet, padding: space.lg, marginBottom: space.xl, gap: space.xs },
   focusHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingBottom: space.sm },
   focusRow: {

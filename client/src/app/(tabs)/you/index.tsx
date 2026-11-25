@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { FileText, Link2, Pencil, Trash2 } from 'lucide-react-native';
+import { FileText, Link2, MapPin, Pencil, Trash2 } from 'lucide-react-native';
 import { Linking, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button, ListGroup, ListRow, Pill, T } from '@/components/ui';
@@ -45,6 +45,10 @@ export default function You() {
         onPress={() => router.push('/onboarding?edit=1')}
         style={{ marginBottom: space.xl }}
       />
+
+      <ListGroup header="Events near you" footer="Every week NetBadge looks for networking events in your city.">
+        <ListRow icon={<MapPin size={20} strokeWidth={1.75} color={color.ink} />} title="City" value={profile.city || 'Not set'} chevron onPress={() => router.push('/onboarding?edit=1')} />
+      </ListGroup>
 
       <ListGroup header="LinkedIn">
         <ListRow

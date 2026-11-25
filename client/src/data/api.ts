@@ -4,7 +4,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { Answer, Brief, Channel, DiscoverJob, Conversation, Draft, EventCandidate, EventDetail, EventSummary, Prep, PromiseRow, Ranking } from './types';
+import type { Answer, Brief, Channel, DiscoverFeed, DiscoverJob, Conversation, Draft, EventCandidate, EventDetail, EventSummary, Prep, PromiseRow, Ranking } from './types';
 
 const TOKEN_KEY = 'netbadge.token.v1';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
@@ -90,6 +90,9 @@ export const api = {
   startDiscover: (body: { city: string; from: number; to: number; fields: string[]; keywords: string; tz?: string; page?: number; exclude?: string[] }) =>
     call<{ job: string }>('/v1/events/discover', { method: 'POST', body: JSON.stringify(body) }),
   discoverJob: (job: string) => call<DiscoverJob>(`/v1/events/discover/${encodeURIComponent(job)}`),
+  discover: (city?: string) => call<DiscoverFeed>(`/v1/discover?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}${city ? `&city=${encodeURIComponent(city)}` : ''}`),
+  refreshDiscover: (city: string) => call<{ scanning: boolean }>('/v1/discover/refresh', { method: 'POST', body: JSON.stringify({ city, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) }),
+  planDiscovered: (id: string) => call<{ id: string }>(`/v1/discover/${encodeURIComponent(id)}/plan`, { method: 'POST', body: '{}' }),
   rank: (id: string) => call<Ranking>(`/v1/events/${encodeURIComponent(id)}/rank`, { method: 'POST', body: '{}' }),
   prep: (id: string) => call<Prep>(`/v1/events/${encodeURIComponent(id)}/prep`, { method: 'POST', body: '{}' }),
   moveConversation: (id: string, eventId: string | null) => call<void>(`/v1/conversations/${encodeURIComponent(id)}/event`, { method: 'PUT', body: JSON.stringify({ eventId }) }),

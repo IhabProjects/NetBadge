@@ -44,6 +44,8 @@ export const TOPICS = [
 export type Profile = {
   name: string;
   headline: string;
+  /** Home city: NetBadge's weekly scout finds upcoming events there. */
+  city: string;
   linkedinUrl: string;
   /** LinkedIn "Save to PDF" export. Parsed server-side in Phase 4 (headline, roles, skills). */
   linkedinPdf: { name: string; uri: string; size?: number } | null;
@@ -58,6 +60,7 @@ export type Profile = {
 export const emptyProfile: Profile = {
   name: '',
   headline: '',
+  city: '',
   linkedinUrl: '',
   linkedinPdf: null,
   industries: [],

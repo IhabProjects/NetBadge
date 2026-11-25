@@ -12,6 +12,7 @@ import { findEvent, getDiscover, startDiscover } from '../agents/finder.js';
 import { draftFollowUp, LIMITS } from '../agents/followup.js';
 import { adoptConversations, profileOf, pruneEmptyAuto, readDetails, summaryText, updatePayload, writeDetails } from '../agents/library.js';
 import { prepEvent } from '../agents/prep.js';
+import { cityKey, dedupeEvents, isScanning, scanCity, scanDue } from '../agents/scout.js';
 import { rankEvent, rankingKey } from '../agents/rank.js';
 import { toWire } from '../wire.js';
 import { prisma } from '../db.js';
@@ -222,6 +223,91 @@ export function agenticRoutes(r: FastifyInstance, deps: Deps) {
     const j = getDiscover(job, req.userId);
     if (!j) return reply.code(404).send({ error: 'not_found' });
     return { events: j.events, lanes: j.lanes, done: j.done, page: j.page, elapsedMs: Date.now() - j.startedAt };
+  });
+
+  // ---------- Discover catalog (weekly scout) ----------
+  /** Upcoming events in the user's city from the scout's catalog. Starts a scan if the city is due. */
+  r.get('/v1/discover', async (req) => {
+    const q = req.query as { city?: string; tz?: string };
+    const me = (await profileOf(req.userId)) as Awaited<ReturnType<typeof profileOf>> & { city?: string };
+    const city = (q.city ?? me.city ?? '').trim();
+    if (!city) return { city: '', events: [], scannedAt: null, scanning: false };
+    const key = cityKey(city);
+    if (await scanDue(city)) void scanCity(brain, city, { tz: q.tz });
+    const [scan, rows, mine] = await Promise.all([
+      prisma.cityScan.findUnique({ where: { city: key } }),
+      prisma.cityEvent.findMany({ where: { city: key, endsAt: { gte: new Date() } }, orderBy: { startsAt: 'asc' }, take: 60 }),
+      prisma.event.findMany({ where: { userId: req.userId, startsAt: { gte: new Date(Date.now() - 86_400_000) } }, select: { id: true, url: true, title: true } }),
+    ]);
+    const topics = new Set((me.topics ?? []).map((x) => x.toLowerCase()));
+    const industries = (me.industries ?? []).map((x) => x.toLowerCase());
+    return {
+      city,
+      scannedAt: scan?.scannedAt?.getTime() ?? null,
+      scanning: isScanning(city),
+      events: dedupeEvents(rows).map((e) => {
+        const brief = e.brief as { topics?: string[]; theme?: string; summary?: string };
+        const planned = mine.find((m) => (e.url && m.url === e.url) || m.title === e.title);
+        return {
+          id: e.id,
+          title: e.title,
+          startsAt: e.startsAt.getTime(),
+          endsAt: e.endsAt.getTime(),
+          venue: e.venue,
+          url: e.url,
+          imageUrl: e.imageUrl,
+          organizer: e.organizer,
+          confidence: e.confidence,
+          theme: brief.theme ?? '',
+          summary: brief.summary ?? '',
+          topics: brief.topics ?? [],
+          // "For you": two of the user's topics, or one of their industries named in the event.
+          matches: (() => {
+            const hit = (brief.topics ?? []).filter((t) => topics.has(t.toLowerCase()));
+            const text = `${e.title} ${brief.theme ?? ''} ${brief.summary ?? ''}`.toLowerCase();
+            const ind = (me.industries ?? []).filter((x, k) => text.includes(industries[k]!));
+            return hit.length >= 2 || ind.length ? [...ind, ...hit] : [];
+          })(),
+          plannedEventId: planned?.id ?? null,
+        };
+      }),
+    };
+  });
+
+  /** Search the city again now (at most once an hour per city). */
+  r.post('/v1/discover/refresh', async (req, reply) => {
+    const { city, tz } = z.object({ city: z.string().min(1).max(100), tz: z.string().max(60).optional() }).parse(req.body);
+    const scan = await prisma.cityScan.findUnique({ where: { city: cityKey(city) } });
+    if (isScanning(city)) return { scanning: true };
+    if (scan?.scannedAt && Date.now() - scan.scannedAt.getTime() < 3600_000) return reply.code(429).send({ error: 'recently_scanned', scannedAt: scan.scannedAt.getTime() });
+    void scanCity(brain, city, { tz });
+    return { scanning: true };
+  });
+
+  /** "Plan to go": a catalog event becomes one of the user's events (with its brief). */
+  r.post('/v1/discover/:id/plan', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const e = await prisma.cityEvent.findUnique({ where: { id } });
+    if (!e) return reply.code(404).send({ error: 'not_found' });
+    const existing = await prisma.event.findFirst({ where: { userId: req.userId, OR: [...(e.url ? [{ url: e.url }] : []), { title: e.title, startsAt: e.startsAt }] } });
+    if (existing) return { id: existing.id };
+    const brief = e.brief as Record<string, unknown> & { suggestedGoal?: string };
+    const { suggestedGoal, ...rest } = brief;
+    const created = await prisma.event.create({
+      data: {
+        userId: req.userId,
+        title: e.title,
+        startsAt: e.startsAt,
+        endsAt: e.endsAt,
+        venue: e.venue || null,
+        url: e.url || null,
+        source: 'web',
+        goal: suggestedGoal && (GOALS as readonly string[]).includes(suggestedGoal) ? suggestedGoal : null,
+        details: writeDetails({ brief: Brief.parse(rest) }),
+      },
+    });
+    await logEvent('event_created', { userId: req.userId, data: { source: 'discover' } });
+    return { id: created.id };
   });
 
   /** Ranking agent: recompute for the event's goal (PRD N4). */
