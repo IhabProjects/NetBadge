@@ -438,8 +438,8 @@ const Bullets = ({ k, items }: { k: string; items: string[] }) =>
   items.length ? (
     <View style={{ gap: 4 }}>
       <T variant="caption">{k}</T>
-      {items.map((x) => (
-        <View key={x} style={s.bullet}>
+      {items.map((x, i) => (
+        <View key={`${i}-${x}`} style={s.bullet}>
           <ListChecks size={14} strokeWidth={1.75} color={color.secondary} style={{ marginTop: 4 }} />
           <T variant="body" style={{ flex: 1 }}>
             {x}

@@ -77,7 +77,7 @@ export default function Transcript() {
       <FlatList
         ref={list}
         data={segments}
-        keyExtractor={(seg) => String(seg.t)}
+        keyExtractor={(seg, i) => `${seg.t}-${i}`}
         contentInsetAdjustmentBehavior="automatic"
         initialScrollIndex={initialIndex}
         onScrollToIndexFailed={({ index }) =>

@@ -28,7 +28,10 @@ export const newId = () => `${Date.now().toString(36)}${Math.random().toString(3
 function load() {
   loaded ??= AsyncStorage.getItem(KEY)
     .then((raw) => {
-      chats = raw ? (JSON.parse(raw) as Chat[]) : [];
+      const stored = raw ? (JSON.parse(raw) as Chat[]) : [];
+      // Keep chats created before storage finished loading (e.g. a question sent from a link).
+      const fresh = new Set(chats.map((c) => c.id));
+      chats = [...chats, ...stored.filter((c) => !fresh.has(c.id))];
       // A message cut off by an app restart is not still streaming.
       chats = chats.map((c) => ({ ...c, messages: c.messages.map((m) => (m.status === 'streaming' ? { ...m, status: 'stopped' as const } : m)) }));
     })

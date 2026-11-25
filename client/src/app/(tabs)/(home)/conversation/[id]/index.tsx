@@ -203,8 +203,8 @@ function Section({
       {points.length === 0 ? (
         <T variant="meta">{empty ?? 'Nothing here'}</T>
       ) : (
-        points.map((p) => (
-          <View key={p.t} style={s.point}>
+        points.map((p, i) => (
+          <View key={`${p.t}-${i}`} style={s.point}>
             <T variant="body" style={{ flex: 1 }}>
               {p.text}
             </T>

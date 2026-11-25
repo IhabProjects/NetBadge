@@ -14,7 +14,10 @@ export const dateTile = (ms: number) => {
 export const timeRange = (a: number, b: number) => {
   const f = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const day = new Date(a).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-  return b - a < 60_000 ? `${day} · ${f(a)}` : `${day} · ${f(a)}–${f(b)}`;
+  // A whole-day span means the source gave a date but no time.
+  const span = b - a;
+  if (span >= 23.9 * 3600_000 && span <= 24 * 3600_000) return `${day} · time to be announced`;
+  return span < 60_000 ? `${day} · ${f(a)}` : `${day} · ${f(a)}–${f(b)}`;
 };
 
 export const isUpcoming = (e: Pick<EventSummary, 'endsAt'>, now = Date.now()) => e.endsAt > now;
