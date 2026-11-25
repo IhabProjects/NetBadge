@@ -1,7 +1,8 @@
 /**
  * Data access boundary. Screens never call fetch directly; the store calls a Repo.
- * Phase 4: add `httpRepo` (EXPO_PUBLIC_API_URL) with the same interface and switch in `repo` below.
+ * `httpRepo` (src/data/api.ts) is used when EXPO_PUBLIC_API_URL is set; otherwise the in-memory mock.
  */
+import { apiEnabled, httpRepo } from './api';
 import { demoOutcome, seed } from './mock';
 import type { Conversation } from './types';
 
@@ -34,4 +35,4 @@ export const mockRepo: Repo = {
   },
 };
 
-export const repo: Repo = mockRepo;
+export const repo: Repo = apiEnabled ? httpRepo : mockRepo;

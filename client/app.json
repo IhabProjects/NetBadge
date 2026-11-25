@@ -17,13 +17,30 @@
       },
       "predictiveBackGestureEnabled": false
     },
-    "ios": { "supportsTablet": false },
-    "web": { "output": "single", "favicon": "./assets/images/favicon.png" },
+    "ios": {
+      "supportsTablet": false
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
     "plugins": [
       "expo-router",
       "expo-font",
-      ["expo-splash-screen", { "backgroundColor": "#F4F2EE", "image": "./assets/images/splash-icon.png", "imageWidth": 120 }]
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#F4F2EE",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 120
+        }
+      ],
+      "react-native-ble-plx",
+      "expo-audio"
     ],
-    "experiments": { "typedRoutes": false, "reactCompiler": true }
+    "experiments": {
+      "typedRoutes": false,
+      "reactCompiler": true
+    }
   }
 }

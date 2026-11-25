@@ -49,7 +49,7 @@ Tag vocabulary = INDUSTRIES / GOALS / TOPICS in src/data/profile.tsx (server sho
 - Both feed one pipeline: upload -> 30 s diarised consent check (FR6-7) -> declined/unclear: delete audio+transcript, keep time+reason (FR8-9) -> agreed: full transcript w/ confidence (FR13) -> summary w/ timestamps, grounded (FR15-17) -> delete audio (FR20).
 
 ## States and quality (done)
-- Data boundary: src/data/repo.ts `Repo` interface; `mockRepo` now (450 ms latency). Phase 4: add `httpRepo` with the same interface, switch `repo`. Screens never fetch directly.
+- Data boundary: src/data/repo.ts `Repo` interface. `httpRepo` (src/data/api.ts) when EXPO_PUBLIC_API_URL is set, else `mockRepo`. Screens never fetch directly. Server: docs/backend.md.
 - Store status: loading (ListSkeleton) / ready / error (ErrorState + retry). Refresh failure -> toast. Delete failure after undo window -> restored + toast.
 - Offline: NetInfo AND demo switch -> OfflineBanner on home; transfers queue (FR11).
 - Empty states (components/States.tsx EmptyState): home (none, no search results), detail/transcript missing, 404 (+not-found.tsx), You (unset focus -> "Add").

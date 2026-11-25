@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
+import { syncProfile } from './api';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export const INDUSTRIES = [
@@ -101,6 +103,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     setProfile((p) => {
       const next = { ...p, ...patch };
       AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
+      // The PDF stays on the phone (uri is local); the server gets its name only.
+      syncProfile({ ...next, linkedinPdf: next.linkedinPdf ? { name: next.linkedinPdf.name, size: next.linkedinPdf.size } : null });
       return next;
     });
   }, []);
