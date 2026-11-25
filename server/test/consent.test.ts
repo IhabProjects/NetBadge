@@ -118,3 +118,14 @@ describe('two-person fast path', () => {
     expect(decideConsent([seg(11, 'Speaker A', 'Yes.'), seg(14, 'Speaker A', 'Yes, sure.')], null).decision).toBe('unclear');
   });
 });
+
+describe('announcement tail is not a refusal', () => {
+  const seg = (t: number, speaker: string, text: string) => ({ t, speaker, text, confidence: 0.9 });
+  it('"says no," from the end of the announcement, then two yeses, is agreed', () => {
+    const r = decideConsent([seg(9, 'Speaker A', 'says no,'), seg(10, 'Speaker A', 'the recording is deleted.'), seg(12, 'Speaker B', 'Yes, sure.'), seg(13, 'Speaker C', 'Yes, go ahead.')], null);
+    expect(r.decision).toBe('agreed');
+  });
+  it('a real "No." is still a refusal', () => {
+    expect(decideConsent([seg(12, 'Speaker B', 'Yes.'), seg(13, 'Speaker C', 'No.')], null).decision).toBe('declined');
+  });
+});

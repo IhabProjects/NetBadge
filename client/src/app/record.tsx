@@ -28,9 +28,14 @@ import { haptic } from '@/theme/platform';
 
 type Phase = 'starting' | 'announcing' | 'recording' | 'checking' | 'queued' | 'deleted' | 'denied';
 const ANNOUNCE_MS = 9978; // length of assets/audio/announce.m4a (npm run prompts in server/)
-// Cost-aware: the fast words check every 3 s; the speaker check only once a yes was heard, at most every 5 s.
-const LIVE_EVERY_MS = 3000;
-const VOICES_EVERY_MS = 5000;
+// Fast words check every 2 s. The speaker check runs as soon as the words check hears a yes or a no
+// (at most every 2.5 s), and then every 4 s while a decision is pending. A "no" is only shown once the
+// speaker check confirms a real voice said it (the fast check can mishear noise as "No.").
+const LIVE_EVERY_MS = 2000;
+const VOICES_MIN_GAP_MS = 2500;
+const VOICES_EVERY_MS = 4000;
+/** The announcement often starts a little after the recording; skip this much extra so its tail is not checked. */
+const ANNOUNCE_MARGIN_S = 1;
 const LIVE_UNTIL_SEC = 36; // consent window (30 s) + a little for the last words
 
 const CHECK_STEPS = [
@@ -65,7 +70,7 @@ export default function Record() {
   const [liveState, setLiveState] = useState<'idle' | 'checking' | 'offline' | 'closed' | 'agreed'>('idle');
 
   // Live consent preview (phone only), two lanes after the announcement, until the 30 s window is heard:
-  // fast = words only, every ~1.5 s, so a yes or a no shows as it is said; voices = speaker-labelled, back to back.
+  // fast = words only (every 2 s); voices = speaker-labelled, run as soon as the fast lane hears a yes or a no.
   // Display only: it never blocks anything; the full check runs after Stop.
   useEffect(() => {
     if (phase !== 'recording') return;
@@ -73,14 +78,31 @@ export default function Record() {
     let fastBusy = false;
     let voicesBusy = false;
     let seq = 0;
-    let heardYes = false;
+    let heardSomething = false;
     let lastVoices = 0;
-    const skip = Math.floor(ANNOUNCE_MS / 1000);
+    const skip = Math.round(ANNOUNCE_MS / 100) / 10 + ANNOUNCE_MARGIN_S;
     const over = () => (Date.now() - startedAt.current) / 1000 > LIVE_UNTIL_SEC;
     const declined = () => {
       done = true;
       haptic.warning();
       AccessibilityInfo.announceForAccessibility('Someone said no. Delete the recording.');
+    };
+    const runVoices = (uri: string) => {
+      voicesBusy = true;
+      lastVoices = Date.now();
+      void checkLive(uri, seq++, 'voices', skip).then((r) => {
+        voicesBusy = false;
+        if (done || !r) return;
+        setLiveRes(r);
+        if (r.decision === 'declined') declined();
+        else if (r.decision === 'agreed') {
+          // Two voices said yes: done. Stop checking so nothing distracts the conversation.
+          done = true;
+          setLiveState('agreed');
+          haptic.success();
+          AccessibilityInfo.announceForAccessibility('Everyone said yes. You are good to talk.');
+        }
+      });
     };
     const tick = () => {
       if (done) return;
@@ -98,28 +120,14 @@ export default function Record() {
           fastBusy = false;
           if (done || !q) return;
           setQuick(q);
-          if (q.said === 'no') declined();
-          else if (q.said === 'yes') heardYes = true;
-        });
-      }
-      // Speaker labels are only needed once someone has said yes (that is when two voices matter).
-      if (!voicesBusy && heardYes && Date.now() - lastVoices >= VOICES_EVERY_MS) {
-        voicesBusy = true;
-        lastVoices = Date.now();
-        void checkLive(uri, seq++, 'voices', skip).then((r) => {
-          voicesBusy = false;
-          if (done || !r) return;
-          setLiveRes(r);
-          if (r.decision === 'declined') declined();
-          else if (r.decision === 'agreed') {
-            // Two voices said yes: done. Stop checking so nothing distracts the conversation.
-            done = true;
-            setLiveState('agreed');
-            haptic.success();
-            AccessibilityInfo.announceForAccessibility('Everyone said yes. You are good to talk.');
+          if (q.said !== 'none') {
+            heardSomething = true;
+            // Confirm who said it right away instead of waiting for the next round.
+            if (!voicesBusy && Date.now() - lastVoices >= VOICES_MIN_GAP_MS) runVoices(uri);
           }
         });
       }
+      if (!voicesBusy && heardSomething && Date.now() - lastVoices >= VOICES_EVERY_MS) runVoices(uri);
     };
     const t = setInterval(tick, LIVE_EVERY_MS);
     const first = setTimeout(tick, 1200); // give the first words a moment to be recorded
@@ -388,7 +396,7 @@ export default function Record() {
           <View style={{ flex: 1 }} />
 
           <View style={s.controls}>
-            {liveRes?.decision === 'declined' || quick?.said === 'no' ? (
+            {liveRes?.decision === 'declined' ? (
               <>
                 <Button
                   kind="danger"
@@ -433,13 +441,17 @@ const BARS = 32;
  */
 function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: QuickResult | null; state: 'idle' | 'checking' | 'offline' | 'closed' | 'agreed' }) {
   const voices = res?.voices ?? [];
-  const no = res?.decision === 'declined' || quick?.said === 'no';
+  // A "no" counts only once the speaker check confirms a real voice said it.
+  const no = res?.decision === 'declined';
+  const maybeNo = !no && quick?.said === 'no';
   const allYes = !no && res?.decision === 'agreed';
   const yes = voices.filter((v) => v.stance === 'yes').length;
   const status = no
     ? 'Someone said no'
     : allYes
       ? `${yes} voices said yes · you’re good to talk`
+      : maybeNo
+        ? 'Checking what was said…'
       : state === 'offline'
         ? 'Checked after you stop (offline)'
         : voices.length >= 2
@@ -449,7 +461,7 @@ function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: Qui
             : quick?.said === 'yes'
               ? 'Heard a yes'
             : 'Listening for a yes';
-  const heard = no ? (voices.find((v) => v.stance === 'no')?.quote ?? quick?.quote) : quick?.quote || voices.find((v) => v.stance === 'yes')?.quote;
+  const heard = no ? (voices.find((v) => v.stance === 'no')?.quote ?? quick?.quote) : maybeNo ? '' : quick?.quote || voices.find((v) => v.stance === 'yes')?.quote;
   return (
     <View style={[s.strip, no && s.stripNo]} accessibilityLiveRegion="polite" accessible accessibilityLabel={`Live consent check: ${status}`}>
       <View style={s.liveHead}>

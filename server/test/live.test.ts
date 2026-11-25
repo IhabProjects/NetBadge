@@ -101,3 +101,10 @@ describe('quickConsent (fast lane, words only)', () => {
     expect(quickConsent('If everyone agrees, please say yes. If anyone says no, the recording is deleted.').said).toBe('none');
   });
 });
+
+describe('quickConsent ignores the announcement tail', () => {
+  it('"says no, the recording is deleted." then a yes', () => {
+    expect(quickConsent('says no, the recording is deleted. Yes, of course.').said).toBe('yes');
+    expect(quickConsent('Says no. Yes.').said).toBe('yes');
+  });
+});

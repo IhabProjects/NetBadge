@@ -61,7 +61,8 @@ const annWords = (s: string) =>
 const ANN = annWords(ANNOUNCEMENT).join(' ');
 /** The announcement lasts ~11 s and starts within 1 s (FR3). */
 const ANNOUNCEMENT_END_SEC = 16;
-const MIN_FRAGMENT_WORDS = 3;
+/** "says no," left over from the announcement is 2 words: it must not read as a refusal. */
+const MIN_FRAGMENT_WORDS = 2;
 
 /**
  * The badge's own announcement is in the recording. It must never count as anyone's yes or no
