@@ -1,0 +1,21 @@
+# Local Postgres for NetBadge. Port 5433 so it never clashes with a Postgres already on 5432.
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: netbadge-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: netbadge
+      POSTGRES_PASSWORD: netbadge
+      POSTGRES_DB: netbadge
+    ports:
+      - "5433:5432"
+    volumes:
+      - netbadge-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netbadge -d netbadge"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  netbadge-db:

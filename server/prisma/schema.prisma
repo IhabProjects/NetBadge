@@ -1,0 +1,102 @@
+// NetBadge data model. Content (transcript, summary, quotes, title) is stored only
+// as an AES-256-GCM blob (NFR8). Everything readable here is metadata.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String         @id @default(cuid())
+  /// sha256 of the bearer token. The token itself is never stored.
+  tokenHash     String         @unique
+  createdAt     DateTime       @default(now())
+  /// Onboarding profile (name, headline, LinkedIn, interests). Not conversation content.
+  profile       Json?
+  /// FR21: keep this participant's data after the pilot ends.
+  keepAfterPilot Boolean       @default(false)
+  recordings    Recording[]
+  conversations Conversation[]
+}
+
+enum Source {
+  badge
+  phone
+}
+
+enum RecordingStatus {
+  received
+  checking_consent
+  transcribing
+  summarising
+  done
+  failed
+}
+
+model Recording {
+  id             String          @id @default(cuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Client-generated id. Makes upload idempotent so an interrupted transfer can resume (FR11).
+  clientUploadId String
+  source         Source
+  startedAt      DateTime
+  status         RecordingStatus @default(received)
+  /// Path of the encrypted audio. Null once the audio is deleted.
+  audioPath      String?
+  audioDeletedAt DateTime?
+  /// CRC-32 of the uploaded bytes, checked on receipt (NFR7).
+  crc32          String?
+  sizeBytes      Int?
+  /// Error code only, never content.
+  error          String?
+  attempts       Int             @default(0)
+  /// NFR1, NFR12: when consent was decided and when the summary was ready.
+  decidedAt      DateTime?
+  doneAt         DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  conversation   Conversation?
+
+  @@unique([userId, clientUploadId])
+  @@index([status])
+}
+
+enum Decision {
+  agreed
+  declined
+  unclear
+}
+
+model Conversation {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recordingId String    @unique
+  recording   Recording @relation(fields: [recordingId], references: [id], onDelete: Cascade)
+  startedAt   DateTime
+  decision    Decision
+  /// FR9: declined/unclear keep time + reason only.
+  reason      String?
+  /// Encrypted JSON: title, durationSec, consent, agreementQuote, summary, transcript, tags. Null unless agreed.
+  payload     Bytes?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, startedAt])
+}
+
+/// FR22: events, never content. No transcript, quote, name or title goes in here.
+model Event {
+  id             String   @id @default(cuid())
+  at             DateTime @default(now())
+  userId         String?
+  kind           String
+  conversationId String?
+  data           Json?
+
+  @@index([kind, at])
+}

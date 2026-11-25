@@ -1,0 +1,52 @@
+/**
+ * Encrypted audio storage and ffmpeg helpers. Plain audio only ever exists in a private
+ * temp dir for the length of one STT call, then it is removed.
+ */
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+import { config } from '../config.js';
+import { decrypt, encrypt } from '../lib/crypto.js';
+
+const run = promisify(execFile);
+const audioDir = path.resolve(config.STORAGE_DIR, 'audio');
+
+export async function storeAudio(recordingId: string, data: Buffer): Promise<string> {
+  await mkdir(audioDir, { recursive: true, mode: 0o700 });
+  const p = path.join(audioDir, `${recordingId}.enc`);
+  await writeFile(p, encrypt(data), { mode: 0o600 });
+  return p;
+}
+
+export async function deleteAudio(p: string | null | undefined): Promise<void> {
+  if (p) await rm(p, { force: true });
+}
+
+/**
+ * Decrypts to a temp dir, converts with ffmpeg (mono 16 kHz mp3; first `seconds` only if given),
+ * runs `fn` on the result, then removes the temp dir whatever happens.
+ */
+export async function withPlainAudio<T>(encPath: string, seconds: number | null, fn: (file: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'netbadge-'));
+  try {
+    const src = path.join(dir, 'in');
+    const out = path.join(dir, 'out.mp3');
+    await writeFile(src, decrypt(await readFile(encPath)), { mode: 0o600 });
+    const trim = seconds === null ? [] : ['-t', String(seconds)];
+    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', src, ...trim, '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '48k', out]);
+    return await fn(out);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export async function probeDuration(encPath: string): Promise<number | null> {
+  return withPlainAudio(encPath, null, async (file) => {
+    const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
+    const n = Number.parseFloat(stdout.trim());
+    return Number.isFinite(n) ? Math.round(n) : null;
+  }).catch(() => null);
+}

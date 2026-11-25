@@ -1,0 +1,19 @@
+import { config } from './config.js';
+import { buildApp } from './app.js';
+import { resumePending, sweepStale } from './pipeline/run.js';
+import { makeLlm } from './providers/llm.js';
+import { makeStt } from './providers/stt.js';
+
+const deps = { stt: makeStt(), llm: makeLlm() };
+const app = await buildApp(deps, { logger: true });
+
+await app.listen({ port: config.PORT, host: config.HOST });
+app.log.info({ stt: deps.stt.name, llm: deps.llm.name }, 'NetBadge API ready');
+
+const resumed = await resumePending(deps);
+if (resumed) app.log.info({ resumed }, 'resumed unfinished recordings');
+
+// NFR12 safety net, every 5 minutes.
+const sweep = () => sweepStale().then((n) => n && app.log.warn({ n }, 'stale recordings closed as unclear')).catch((e) => app.log.error(e));
+void sweep();
+setInterval(sweep, 5 * 60 * 1000).unref();

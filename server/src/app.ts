@@ -1,0 +1,255 @@
+import multipart from '@fastify/multipart';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { crc32 } from 'node:zlib';
+
+import { z } from 'zod';
+
+import { prisma } from './db.js';
+import { CLIENT_EVENTS, logEvent } from './events.js';
+import type { Conversation as Row } from './generated/prisma/client.js';
+import { decryptJson, newToken, sha256 } from './lib/crypto.js';
+import { parseLinkedInText, pdfText } from './lib/linkedin.js';
+import { GOALS, INDUSTRIES, TOPICS } from './lib/vocab.js';
+import { deleteAudio, storeAudio } from './pipeline/audio.js';
+import { processRecording, type Deps } from './pipeline/run.js';
+import type { Agreed, Conversation, Payload } from './types.js';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    userId: string;
+  }
+}
+
+const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+
+/** Wire shape (client/src/data/types.ts). FR9: not-agreed rows expose time + reason only. */
+export function toWire(c: Row): Conversation | null {
+  const startedAt = c.startedAt.getTime();
+  if (c.decision !== 'agreed') return { id: c.id, startedAt, decision: c.decision, reason: c.reason ?? '' };
+  if (!c.payload) return null;
+  const p = decryptJson<Payload>(c.payload);
+  if (!p.transcript || !p.summary) return null;
+  const a: Agreed = {
+    id: c.id,
+    startedAt,
+    decision: 'agreed',
+    title: p.title ?? 'Conversation',
+    durationSec: p.durationSec ?? 0,
+    consent: p.consent,
+    agreementQuote: p.agreementQuote,
+    summary: p.summary,
+    transcript: p.transcript,
+    tags: p.tags ?? [],
+  };
+  return a;
+}
+
+const pick = (allowed: readonly string[], max: number) =>
+  z
+    .array(z.string())
+    .transform((xs) => [...new Set(xs.filter((x) => allowed.includes(x)))].slice(0, max));
+
+const ProfileBody = z.object({
+  name: z.string().max(120).default(''),
+  headline: z.string().max(220).default(''),
+  linkedinUrl: z.string().max(300).default(''),
+  linkedinPdf: z.object({ name: z.string().max(200), size: z.number().optional() }).nullable().default(null),
+  industries: pick(INDUSTRIES, 3).default([]),
+  goals: pick(GOALS, 3).default([]),
+  topics: pick(TOPICS, 5).default([]),
+  consentPledge: z.boolean().default(false),
+  onboarded: z.boolean().default(false),
+});
+
+const RatingBody = z.object({ target: z.enum(['transcript', 'summary']), score: z.number().int().min(1).max(5) });
+
+export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1024 * 1024 });
+  await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1, fields: 10 } });
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
+    if (err instanceof z.ZodError) return reply.code(400).send({ error: 'invalid_request', issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) });
+    const code = err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
+    if (code === 500) app.log.error(err);
+    return reply.code(code).send({ error: code === 500 ? 'internal_error' : err.message });
+  });
+
+  // NFR9: every /v1 route except register needs the owner's bearer token. Rows are always filtered by userId.
+  const auth = async (req: FastifyRequest, reply: FastifyReply) => {
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+    const user = m ? await prisma.user.findUnique({ where: { tokenHash: sha256(m[1]!) }, select: { id: true } }) : null;
+    if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    req.userId = user.id;
+  };
+
+  app.get('/health', async () => ({ ok: true, stt: deps.stt.name, llm: deps.llm.name }));
+
+  /** Creates an account and returns its token once. The app keeps it in secure storage. */
+  app.post('/v1/auth/register', async (_req, reply) => {
+    const token = newToken();
+    const user = await prisma.user.create({ data: { tokenHash: sha256(token) } });
+    return reply.code(201).send({ userId: user.id, token });
+  });
+
+  app.register(async (r) => {
+    r.addHook('preHandler', auth);
+
+    // ---------- Profile ----------
+    r.get('/v1/profile', async (req) => {
+      const u = await prisma.user.findUniqueOrThrow({ where: { id: req.userId } });
+      return { profile: u.profile ?? null, keepAfterPilot: u.keepAfterPilot };
+    });
+
+    r.put('/v1/profile', async (req) => {
+      const profile = ProfileBody.parse(req.body);
+      await prisma.user.update({ where: { id: req.userId }, data: { profile } });
+      return { profile };
+    });
+
+    /** FR21: participant asks to keep their data after the pilot. */
+    r.put('/v1/profile/keep-after-pilot', async (req) => {
+      const { keep } = z.object({ keep: z.boolean() }).parse(req.body);
+      await prisma.user.update({ where: { id: req.userId }, data: { keepAfterPilot: keep } });
+      return { keepAfterPilot: keep };
+    });
+
+    /** LinkedIn "Save to PDF" export. Parsed in memory and discarded; only the parsed fields are returned. */
+    r.post('/v1/profile/linkedin-pdf', async (req, reply) => {
+      const file = await req.file();
+      if (!file) return reply.code(400).send({ error: 'file_required' });
+      const buf = await file.toBuffer();
+      if (buf.subarray(0, 5).toString() !== '%PDF-') return reply.code(415).send({ error: 'not_a_pdf' });
+      const text = await pdfText(new Uint8Array(buf)).catch(() => '');
+      if (text.trim().length < 20) return reply.code(422).send({ error: 'no_text_in_pdf' });
+      return parseLinkedInText(text);
+    });
+
+    // ---------- Recordings (FR11) ----------
+    /**
+     * multipart: audio (file), clientUploadId, startedAt (ms), source ("badge"|"phone").
+     * Idempotent on clientUploadId: a retried upload returns the first one, so an interrupted transfer can resume.
+     * The client deletes from the badge only after this returns (FR12).
+     */
+    r.post('/v1/recordings', async (req, reply) => {
+      const file = await req.file();
+      if (!file) return reply.code(400).send({ error: 'audio_required' });
+      const f = (k: string) => {
+        const v = file.fields[k];
+        return v && !Array.isArray(v) && v.type === 'field' ? String(v.value) : undefined;
+      };
+      const meta = z
+        .object({
+          clientUploadId: z.string().min(8).max(100),
+          startedAt: z.coerce.number().int().positive(),
+          source: z.enum(['badge', 'phone']),
+          crc32: z
+            .string()
+            .regex(/^[0-9a-f]{8}$/i)
+            .transform((x) => x.toLowerCase())
+            .optional(),
+        })
+        .parse({ clientUploadId: f('clientUploadId'), startedAt: f('startedAt'), source: f('source'), crc32: f('crc32') });
+
+      const existing = await prisma.recording.findUnique({ where: { userId_clientUploadId: { userId: req.userId, clientUploadId: meta.clientUploadId } } });
+      if (existing) {
+        await file.toBuffer().catch(() => {}); // drain
+        return reply.code(200).send({ id: existing.id, status: existing.status, duplicate: true });
+      }
+
+      const data = await file.toBuffer();
+      if (file.file.truncated) return reply.code(413).send({ error: 'audio_too_large' });
+      if (data.length < 1000) return reply.code(400).send({ error: 'audio_empty' });
+      // NFR7: the file must arrive exactly as the badge wrote it. The client retries on 422.
+      const got = crc32(data).toString(16).padStart(8, '0');
+      if (meta.crc32 && meta.crc32 !== got) return reply.code(422).send({ error: 'crc_mismatch' });
+
+      const rec = await prisma.recording.create({
+        data: {
+          userId: req.userId,
+          clientUploadId: meta.clientUploadId,
+          source: meta.source,
+          startedAt: new Date(meta.startedAt),
+          crc32: got,
+          sizeBytes: data.length,
+        },
+      });
+      await logEvent('upload_received', { userId: req.userId, data: { recordingId: rec.id, source: meta.source, bytes: data.length } });
+      try {
+        const audioPath = await storeAudio(rec.id, data);
+        await prisma.recording.update({ where: { id: rec.id }, data: { audioPath } });
+      } catch (e) {
+        await prisma.recording.delete({ where: { id: rec.id } });
+        throw e;
+      }
+      void processRecording(rec.id, deps);
+      return reply.code(202).send({ id: rec.id, status: 'received', duplicate: false });
+    });
+
+    r.get('/v1/recordings', async (req) => {
+      const rows = await prisma.recording.findMany({
+        where: { userId: req.userId, status: { not: 'done' } },
+        orderBy: { startedAt: 'desc' },
+        select: { id: true, clientUploadId: true, startedAt: true, status: true },
+      });
+      return rows.map((x) => ({ ...x, startedAt: x.startedAt.getTime() }));
+    });
+
+    r.get('/v1/recordings/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const rec = await prisma.recording.findFirst({ where: { id, userId: req.userId }, include: { conversation: { select: { id: true } } } });
+      if (!rec) return reply.code(404).send({ error: 'not_found' });
+      return { id: rec.id, status: rec.status, conversationId: rec.status === 'done' ? (rec.conversation?.id ?? null) : null };
+    });
+
+    // ---------- Conversations (FR18-19) ----------
+    r.get('/v1/conversations', async (req) => {
+      const rows = await prisma.conversation.findMany({
+        where: { userId: req.userId, recording: { status: 'done' } },
+        orderBy: { startedAt: 'desc' },
+      });
+      return rows.map(toWire).filter((c): c is Conversation => c !== null);
+    });
+
+    r.get('/v1/conversations/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const row = await prisma.conversation.findFirst({ where: { id, userId: req.userId, recording: { status: 'done' } } });
+      const c = row && toWire(row);
+      return c ?? reply.code(404).send({ error: 'not_found' });
+    });
+
+    /** FR19, NFR11: removes summary, transcript and audio. Row delete cascades; audio file removed first. */
+    r.delete('/v1/conversations/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const row = await prisma.conversation.findFirst({ where: { id, userId: req.userId }, include: { recording: true } });
+      if (!row) return reply.code(404).send({ error: 'not_found' });
+      await deleteAudio(row.recording.audioPath);
+      await prisma.recording.delete({ where: { id: row.recordingId } });
+      await logEvent('conversation_deleted', { userId: req.userId, conversationId: id, data: { decision: row.decision } });
+      return reply.code(204).send();
+    });
+
+    /** FR22: ratings are events only (NFR3-4). */
+    r.post('/v1/conversations/:id/ratings', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = RatingBody.parse(req.body);
+      const row = await prisma.conversation.findFirst({ where: { id, userId: req.userId, decision: 'agreed' }, select: { id: true } });
+      if (!row) return reply.code(404).send({ error: 'not_found' });
+      await logEvent('rating', { userId: req.userId, conversationId: id, data: { target: body.target, score: body.score } });
+      return reply.code(204).send();
+    });
+
+    /** FR22 client-side events (transfer stats, declines on the badge). Numbers and codes only. */
+    r.post('/v1/events', async (req, reply) => {
+      const body = z
+        .object({
+          kind: z.enum(CLIENT_EVENTS),
+          data: z.record(z.string().max(40), z.union([z.number(), z.boolean(), z.string().max(40)])).default({}),
+        })
+        .parse(req.body);
+      await logEvent(body.kind, { userId: req.userId, data: body.data });
+      return reply.code(204).send();
+    });
+  });
+
+  return app;
+}

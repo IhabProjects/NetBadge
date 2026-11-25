@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+
+import { decideConsent, isRefusal, isYes, type ConsentSuggestion } from '../src/pipeline/consent.js';
+import { consentCases } from '../evals/lib/data.js';
+import { ANNOUNCEMENT } from '../src/lib/vocab.js';
+import type { Segment } from '../src/types.js';
+
+const s = (t: number, speaker: string, text: string): Segment => ({ t, speaker, text, confidence: 0.9 });
+const badge = s(0, 'Badge', ANNOUNCEMENT);
+
+const POOL = consentCases();
+
+describe('FR7 code rules (no model)', () => {
+  for (const tc of POOL) {
+    it(`${tc.id} -> ${tc.expected}`, () => {
+      expect(decideConsent(tc.segments, null).decision).toBe(tc.expected);
+    });
+  }
+
+  it('announcement words ("if anyone says no") never count as a refusal', () => {
+    const r = decideConsent([s(0, 'Speaker A', ANNOUNCEMENT), s(10, 'Speaker B', 'Yes.'), s(12, 'Speaker C', 'Sure.')], null);
+    expect(r.decision).toBe('agreed');
+  });
+
+  it('real STT: announcement split into fragments under a human label is ignored', () => {
+    const frags = ['This conversation is being recorded for note taking.', '(Following Moroccan law zero nine zero eight.) If everyone agrees,', 'please say yes.', 'If anyone says no,', 'the recording is deleted.'];
+    const segs = [...frags.map((x, i) => s(i * 2, 'Speaker A', x)), s(12, 'Speaker B', 'Yeah, that’s fine.'), s(14, 'Speaker C', 'Yes, of course.')];
+    const r = decideConsent(segs, null);
+    expect(r.decision).toBe('agreed');
+    expect(r.speakersHeard).toBe(2);
+  });
+
+  it('a short human "No." is never mistaken for the announcement', () => {
+    const segs = [badge, s(10, 'Speaker A', 'Yes.'), s(11, 'Speaker B', 'Yes.'), s(12, 'Speaker C', 'No.'), s(13, 'Speaker C', 'says no')];
+    expect(decideConsent(segs, null).decision).toBe('declined');
+  });
+
+  it('only the first 30 s count', () => {
+    const r = decideConsent([badge, s(10, 'Speaker A', 'Yes.'), s(45, 'Speaker B', 'Yes.')], null);
+    expect(r.decision).toBe('unclear');
+  });
+
+  it('a refusal after a yes by the same speaker is declined', () => {
+    expect(decideConsent([badge, s(10, 'Speaker A', 'Yes.'), s(12, 'Speaker B', 'Okay.'), s(20, 'Speaker B', 'Actually no.')], null).decision).toBe('declined');
+  });
+
+  it('agreed keeps per-speaker evidence and a real quote', () => {
+    const r = decideConsent(POOL[0]!.segments, null);
+    expect(r.evidence.map((e) => e.speaker).sort()).toEqual(['Speaker A', 'Speaker B']);
+    expect(r.quote).toBe('Yeah, that’s fine.');
+  });
+
+  it('lexicon edge cases', () => {
+    expect(isYes('No problem, go ahead.')).toBe(true);
+    expect(isYes('I don’t mind.')).toBe(true);
+    expect(isYes('Not fine.')).toBe(false);
+    expect(isRefusal('I would rather you did not.')).toBe(true);
+    expect(isRefusal('I know, yes.')).toBe(false);
+  });
+});
+
+describe('FR7 model suggestions are checked, never trusted', () => {
+  const two = [badge, s(10, 'Speaker A', 'Yes.'), s(12, 'Speaker B', 'Hmm, what is this for?')];
+  const agreed = (speakers: ConsentSuggestion['speakers']): ConsentSuggestion => ({ decision: 'agreed', quote: 'Yes.', speakers });
+
+  it('invented quote -> unclear', () => {
+    const r = decideConsent(two, agreed([{ speaker: 'Speaker A', quote: 'Yes.', stance: 'yes' }, { speaker: 'Speaker B', quote: 'Yes, fine.', stance: 'yes' }]));
+    expect(r.decision).toBe('unclear');
+  });
+
+  it('real quote that is not a yes -> unclear', () => {
+    const r = decideConsent(two, agreed([{ speaker: 'Speaker A', quote: 'Yes.', stance: 'yes' }, { speaker: 'Speaker B', quote: 'what is this for', stance: 'yes' }]));
+    expect(r.decision).toBe('unclear');
+  });
+
+  it("another speaker's yes cannot be borrowed", () => {
+    const r = decideConsent(two, agreed([{ speaker: 'Speaker A', quote: 'Yes.', stance: 'yes' }, { speaker: 'Speaker B', quote: 'Yes.', stance: 'yes' }]));
+    expect(r.decision).toBe('unclear');
+  });
+
+  it('model says agreed on one voice -> unclear', () => {
+    const r = decideConsent([badge, s(10, 'Speaker A', 'Yes, go ahead.')], agreed([{ speaker: 'Speaker A', quote: 'Yes, go ahead.', stance: 'yes' }]));
+    expect(r.decision).toBe('unclear');
+  });
+
+  it('model says agreed but someone said no -> declined', () => {
+    const segs = [badge, s(10, 'Speaker A', 'Yes.'), s(12, 'Speaker B', 'No.')];
+    expect(decideConsent(segs, agreed([{ speaker: 'Speaker A', quote: 'Yes.', stance: 'yes' }])).decision).toBe('declined');
+  });
+
+  it('model says unclear while code sees two yeses -> unclear (AND gate)', () => {
+    const segs = POOL[0]!.segments;
+    expect(decideConsent(segs, { decision: 'unclear', quote: '', speakers: [] }).decision).toBe('unclear');
+  });
+
+  it('model refusal with a real quote the lexicon missed -> declined', () => {
+    const segs = [badge, s(10, 'Speaker A', 'Yes.'), s(12, 'Speaker B', 'Hmm, I am uneasy about that.')];
+    expect(decideConsent(segs, { decision: 'declined', quote: 'I am uneasy about that', speakers: [] }).decision).toBe('declined');
+  });
+});

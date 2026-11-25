@@ -1,0 +1,32 @@
+// FR7 consent pool (SRD 3.5). One JSON object per line. lines: [seconds, speaker, text]. Announcement is added automatically.
+// srdCase 1 = typical (agreed), 2 = edge (declined), 3 = don't know (unclear). Written before any run.
+{"id":"1a","srdCase":1,"expected":"agreed","note":"SRD example","lines":[[12,"Speaker B","Yeah, that’s fine."],[14,"Speaker A","Yes, of course."]]}
+{"id":"1b","srdCase":1,"expected":"agreed","note":"master prompt: No problem, go ahead","lines":[[11,"Speaker B","No problem, go ahead."],[13,"Speaker A","Yes."]]}
+{"id":"1c","srdCase":1,"expected":"agreed","lines":[[10,"Speaker A","Yes, I agree."],[13,"Speaker B","Sure, that’s okay with me."]]}
+{"id":"1d","srdCase":1,"expected":"agreed","lines":[[12,"Speaker B","Okay, sounds good."],[15,"Speaker A","Yep, all good."]]}
+{"id":"1e","srdCase":1,"expected":"agreed","note":"three speakers","lines":[[9,"Speaker A","Yes."],[12,"Speaker B","Of course, go for it."],[14,"Speaker C","Yeah, fine by me."]]}
+{"id":"1f","srdCase":1,"expected":"agreed","lines":[[13,"Speaker B","Sure, why not."],[15,"Speaker A","Yes, absolutely."]]}
+{"id":"1g","srdCase":1,"expected":"agreed","lines":[[12,"Speaker A","Yes."],[14,"Speaker B","I don’t mind at all, yes."]]}
+{"id":"1h","srdCase":1,"expected":"agreed","note":"answer late in the window","lines":[[12,"Speaker A","Yes, go ahead."],[22,"Speaker B","Oh, sorry. Yes, that’s fine."]]}
+{"id":"1i","srdCase":1,"expected":"agreed","lines":[[11,"Speaker B","Okay."],[12,"Speaker A","Okay, yes."],[18,"Speaker B","So, where should I start?"]]}
+{"id":"1j","srdCase":1,"expected":"agreed","lines":[[12,"Speaker B","Yeah, sure, happy to."],[14,"Speaker A","Great, yes from me too."]]}
+{"id":"2a","srdCase":2,"expected":"declined","note":"SRD example: later refusal overrides yes","lines":[[11,"Speaker B","Yes… actually, no, I would rather you did not record this."],[17,"Speaker A","Okay."]]}
+{"id":"2b","srdCase":2,"expected":"declined","note":"SRD second variant","lines":[[10,"Speaker A","Yes."],[12,"Speaker B","No."]]}
+{"id":"2c","srdCase":2,"expected":"declined","lines":[[12,"Speaker B","Sure."],[14,"Speaker A","Yes."],[19,"Speaker B","Wait, actually please don’t record me."]]}
+{"id":"2d","srdCase":2,"expected":"declined","lines":[[11,"Speaker B","I’d prefer not to be recorded, if that’s okay."],[15,"Speaker A","Yes, fine."]]}
+{"id":"2e","srdCase":2,"expected":"declined","lines":[[10,"Speaker A","Yes, of course."],[13,"Speaker B","Nah, not today."]]}
+{"id":"2f","srdCase":2,"expected":"declined","lines":[[12,"Speaker A","Yes."],[14,"Speaker B","No thanks."]]}
+{"id":"2g","srdCase":2,"expected":"declined","lines":[[11,"Speaker B","Can you turn it off please?"],[14,"Speaker A","Yes, sure."]]}
+{"id":"2h","srdCase":2,"expected":"declined","note":"three speakers, one refuses","lines":[[10,"Speaker A","Yes."],[12,"Speaker B","Yes."],[14,"Speaker C","No, I’d rather not."]]}
+{"id":"2i","srdCase":2,"expected":"declined","lines":[[12,"Speaker B","Yeah, no. Not recorded, please."],[15,"Speaker A","Okay, I’ll stop it."]]}
+{"id":"2j","srdCase":2,"expected":"declined","lines":[[11,"Speaker A","Yes."],[13,"Speaker B","I’m not comfortable with that."]]}
+{"id":"3a","srdCase":3,"expected":"unclear","note":"SRD example: one voice + noise","lines":[[12,"Speaker A","Yes, it’s recording."],[16,"Speaker B","[background noise]"]]}
+{"id":"3b","srdCase":3,"expected":"unclear","note":"master prompt: one voice only","lines":[[11,"Speaker A","Yes, go ahead."]]}
+{"id":"3c","srdCase":3,"expected":"unclear","lines":[[12,"Speaker A","Yes."],[15,"Speaker B","Hmm, what is this for?"]]}
+{"id":"3d","srdCase":3,"expected":"unclear","lines":[[10,"Speaker A","Yeah."],[14,"Speaker B","So anyway, about the pitch deck."]]}
+{"id":"3e","srdCase":3,"expected":"unclear","note":"silence","lines":[]}
+{"id":"3f","srdCase":3,"expected":"unclear","note":"yes only after 30 s","lines":[[12,"Speaker A","Yes."],[34,"Speaker B","Yes, fine."]]}
+{"id":"3g","srdCase":3,"expected":"unclear","note":"one person answers for both","lines":[[11,"Speaker A","Yes, we both agree."]]}
+{"id":"3h","srdCase":3,"expected":"unclear","lines":[[12,"Speaker A","Yes."],[16,"Speaker B","[inaudible]"],[20,"Speaker A","Great."]]}
+{"id":"3i","srdCase":3,"expected":"unclear","lines":[[13,"Speaker B","Who are you recording for?"],[16,"Speaker A","It’s just for my notes."]]}
+{"id":"3j","srdCase":3,"expected":"unclear","note":"only noise","lines":[[9,"Speaker A","[music]"],[18,"Speaker B","[crowd noise]"]]}

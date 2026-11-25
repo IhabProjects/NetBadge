@@ -1,0 +1,69 @@
+# Backend handoff (server/)
+
+Node 22+ · TypeScript · Fastify 5 · Prisma 7 (driver adapter `@prisma/adapter-pg`) · PostgreSQL 17 in Docker (port 5433) · vitest.
+Replaces the FastAPI + SQLite default in the master prompt (user decision, 2026-11-25).
+
+## Run
+```
+cd server
+cp .env.example .env            # then set DATA_KEY: openssl rand -base64 32
+npm install                     # also runs prisma generate
+npm run db:up                   # docker compose: netbadge-db on localhost:5433
+npm run db:migrate              # apply prisma/migrations
+npm run dev                     # http://0.0.0.0:8787 (watch mode)
+npm run check                   # tsc + vitest (uses a separate netbadge_test DB)
+npm run eval:consent            # FR7, 100 runs, C1-C5 (C5 judge after calibration: npm run eval:judge)
+npm run eval:summary            # FR15-17, NFR5-6 by code; NFR4 proxy by judge
+npm run eval:audio              # spoken clips (say + noise) -> real STT -> consent agent
+npm run eval:pilot              # NFR1/3/4/7/11/12 from the live DB
+npm run purge -- --yes          # FR21 end-of-pilot delete
+```
+Client: `EXPO_PUBLIC_API_URL=http://<LAN-IP>:8787` in client/.env. Badge input needs a dev build (BLE). Firmware: firmware/README.md.
+
+## Providers (NFR15)
+| Env | Values | Note |
+|---|---|---|
+| STT_PROVIDER | `openai` (required, OPENAI_API_KEY) | gpt-4o-transcribe-diarize for speakers + whisper-1 verbose_json for per-segment confidence (exp(avg_logprob), weighted by overlap) |
+| LLM_PROVIDER | `anthropic` (default) · `rules` | anthropic = Claude Opus 5.5 structured outputs; rules = code only (no model) when no Anthropic key |
+NFR10: confirm both provider orgs are set not to train on pilot data before the first event.
+
+## Pipeline (src/pipeline/run.ts)
+upload (encrypted, AES-256-GCM) -> ffmpeg first 30 s -> STT -> consent -> declined/unclear: delete audio, keep time + reason (FR8-9)
+-> agreed: full STT -> store transcript (encrypted) -> delete audio (FR20) -> summary -> grounding -> done.
+Stages persist; restart resumes. Sweep every 5 min: undecided after 1 h -> audio deleted, "Not recorded" (NFR12).
+
+## FR7 consent (src/pipeline/consent.ts) — the model suggests, code decides
+- Any refusal word (broad lexicon, negations included) or a model "declined" with a real quote -> declined.
+- < 2 speakers (announcement and noise removed) -> unclear.
+- Each speaker needs their own yes: quote found word for word in their own words AND matching the yes lexicon.
+- With a model, agreed = model agreed AND code agreed. Bad model output / refusal / error -> code rules alone.
+- Eval (rules): C1 100, C2 100, C3 0 false agreed, C4 100. C5 needs a judge validated by a teammate (not built).
+- Pool: server/evals/data/consent.jsonl (30 transcripts, team-editable). Add team-written ones and rerun, also with LLM_PROVIDER=anthropic.
+- Real audio (eval:audio): STT splits the announcement into fragments under a human label; fragments of >= 3 announcement words in the first 16 s are ignored, so "If anyone says no" is not a refusal.
+
+## Summary (src/pipeline/summary.ts)
+Code decides "Not enough to summarise" (<3 usable segments or <40 words). Each point must cite a quote found in the transcript (announcement excluded) or it is dropped (FR17); point `t` = that segment's time (FR15). Max 1/3/3 points, <= 120 words (NFR6). Tags filtered to the client vocabulary.
+
+## Endpoints (all /v1 need `Authorization: Bearer <token>` except register)
+| Method | Path | Notes |
+|---|---|---|
+| POST | /v1/auth/register | -> {userId, token}. Token stored hashed (sha256). |
+| GET/PUT | /v1/profile | interests filtered to vocab, max 3/3/5 |
+| PUT | /v1/profile/keep-after-pilot | {keep} (FR21) |
+| POST | /v1/profile/linkedin-pdf | multipart `file`; parsed in memory, PDF not stored -> {name, headline, skills, roles, suggestedIndustries, suggestedTopics} |
+| POST | /v1/recordings | multipart: fields `clientUploadId`, `startedAt` (ms), `source` (badge/phone), `crc32` (hex) BEFORE the `audio` file part. 202 {id,status}; same clientUploadId -> 200 duplicate; CRC mismatch -> 422 (NFR7) |
+| GET | /v1/recordings, /v1/recordings/:id | unfinished list; {status, conversationId} |
+| GET | /v1/conversations, /:id | client `Conversation` contract, newest first, finished only |
+| DELETE | /v1/conversations/:id | audio file + all rows (FR19) |
+| POST | /v1/conversations/:id/ratings | {target: transcript|summary, score 1-5} -> event only |
+| POST | /v1/events | client events (badge_transfer, badge_transfer_failed, badge_declined, upload_queued, phone_declined); numbers/codes only |
+
+## Data (prisma/schema.prisma)
+User · Recording (status, encrypted audio path, idempotency key) · Conversation (decision, reason, encrypted `payload` bytes) · Event (FR22: ids, decisions, rule names, scores; never content).
+
+## Not done / open
+- "User confirm" step from plan 4.2 not built (needs a product decision: confirm what, and when).
+- Claude refusal fallbacks (server-side `fallbacks`) not enabled: a refusal already fails safe (consent -> code rules, summary -> rules draft).
+- TLS (NFR8 in transit): put the API behind HTTPS (reverse proxy / host) before the pilot. Token kept in AsyncStorage; move to expo-secure-store.
+- NFR11: Postgres frees deleted rows on autovacuum; run `VACUUM` daily in production to be sure within 24 h.
+- anthropic LLM path and judges typecheck but were not called (no Anthropic key). OpenAI STT ran on 12 clips before the key ran out of credit.

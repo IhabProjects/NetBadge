@@ -1,0 +1,53 @@
+{
+  "name": "netbadge-server",
+  "version": "1.0.0",
+  "scripts": {
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:studio": "prisma studio",
+    "generate": "prisma generate",
+    "postinstall": "prisma generate",
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "tsc --noEmit && vitest run",
+    "purge": "tsx scripts/purge.ts",
+    "eval:consent": "tsx evals/consent.ts",
+    "eval:judge": "tsx evals/judge-calibrate.ts",
+    "eval:summary": "tsx evals/summary.ts",
+    "eval:audio": "tsx evals/audio.ts",
+    "eval:pilot": "tsx evals/pilot.ts",
+    "eval:all": "tsx evals/consent.ts && tsx evals/summary.ts"
+  },
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@fastify/multipart": "^10.1.9",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "dotenv": "^18.0.10",
+    "fastify": "^5.12.8",
+    "openai": "^7.64.0",
+    "pg": "^8.23.1",
+    "unpdf": "^2.2.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.10",
+    "@types/pg": "^8.23.1",
+    "prisma": "^7.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}
