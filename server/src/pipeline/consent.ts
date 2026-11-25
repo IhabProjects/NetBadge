@@ -176,3 +176,15 @@ export function liveConsent(segments: Segment[]): { voices: LiveVoice[]; decisio
   const r = decideConsent(segments, null);
   return { voices, decision: r.decision, reason: r.reason, basis: r.basis };
 }
+
+/** Fast preview from plain text (no speakers): the first refusal, else the first yes, heard so far. */
+export function quickConsent(text: string): { said: 'yes' | 'no' | 'none'; quote: string } {
+  const parts = text
+    .split(/(?<=[.!?])\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p && !isAnnouncement({ t: 0, speaker: 'Speaker A', text: p, confidence: null }));
+  const no = parts.find((p) => isRefusal(p));
+  if (no) return { said: 'no', quote: no };
+  const yes = parts.filter((p) => isYes(p));
+  return yes.length ? { said: 'yes', quote: yes.join(' ') } : { said: 'none', quote: '' };
+}

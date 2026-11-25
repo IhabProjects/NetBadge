@@ -18,7 +18,8 @@ export interface Llm {
   readonly name: string;
   /** null = no usable suggestion (wrong format, refusal, error). The code rules still decide. */
   suggestConsent(segments: Segment[]): Promise<ConsentSuggestion | null>;
-  draftSummary(transcript: Segment[]): Promise<SummaryDraft>;
+  /** `me`: the user's name/headline, so the summary is about the OTHER person. */
+  draftSummary(transcript: Segment[], me?: { name?: string; headline?: string }): Promise<SummaryDraft>;
 }
 
 export class RulesLlm implements Llm {
@@ -124,8 +125,11 @@ export class ModelLlm implements Llm {
     return askModel(this.name, this.model, 'medium', { system: CONSENT_SYSTEM, user: lines(heard), schema: ConsentSchema, name: 'consent', maxTokens: 4000 });
   }
 
-  async draftSummary(transcript: Segment[]): Promise<SummaryDraft> {
-    const d = await askModel(this.name, this.model, 'medium', { system: SUMMARY_SYSTEM, user: lines(usable(transcript)), schema: SummarySchema, name: 'summary', maxTokens: 8000 });
+  async draftSummary(transcript: Segment[], me?: { name?: string; headline?: string }): Promise<SummaryDraft> {
+    const who = me?.name
+      ? `\nThe user wearing the badge is ${me.name}${me.headline ? ` (${me.headline})` : ''}. Their own lines are about them, not the contact: the summary and the title describe the OTHER person.`
+      : '';
+    const d = await askModel(this.name, this.model, 'medium', { system: SUMMARY_SYSTEM + who, user: lines(usable(transcript)), schema: SummarySchema, name: 'summary', maxTokens: 8000 });
     return d ?? rulesDraft(transcript);
   }
 }

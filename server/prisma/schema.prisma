@@ -21,6 +21,7 @@ model User {
   keepAfterPilot Boolean       @default(false)
   recordings    Recording[]
   conversations Conversation[]
+  events        Event[]
 }
 
 enum Source {
@@ -82,15 +83,53 @@ model Conversation {
   decision    Decision
   /// FR9: declined/unclear keep time + reason only.
   reason      String?
-  /// Encrypted JSON: title, durationSec, consent, agreementQuote, summary, transcript, tags. Null unless agreed.
+  /// Encrypted JSON: title, durationSec, consent, agreementQuote, summary, transcript, tags, contact, drafts. Null unless agreed.
   payload     Bytes?
+  /// The networking event this conversation happened at (auto-assigned by time; the user can move it).
+  eventId     String?
+  event       Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now())
 
   @@index([userId, startedAt])
+  @@index([eventId])
 }
 
-/// FR22: events, never content. No transcript, quote, name or title goes in here.
+enum EventSource {
+  auto
+  calendar
+  web
+  manual
+}
+
+/// A networking event the user attended (startup mixer, demo day...). Groups conversations.
 model Event {
+  id            String         @id @default(cuid())
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title         String
+  startsAt      DateTime
+  endsAt        DateTime
+  venue         String?
+  city          String?
+  url           String?
+  source        EventSource    @default(auto)
+  /// PRD: the user's goal for this event (one of the GOALS vocabulary). Drives the ranking.
+  goal          String?
+  /// Device calendar event id, to avoid importing the same calendar entry twice.
+  calendarId    String?
+  /// Encrypted JSON: brief (theme, organizers, speakers, sources), prep, ranking cache.
+  details       Bytes?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  conversations Conversation[]
+
+  @@index([userId, startsAt])
+  @@map("NetworkEvent")
+}
+
+/// FR22: log events, never content. No transcript, quote, name or title goes in here.
+/// (Table keeps its original name "Event"; the model is Log to leave "Event" for networking events.)
+model Log {
   id             String   @id @default(cuid())
   at             DateTime @default(now())
   userId         String?
@@ -99,4 +138,5 @@ model Event {
   data           Json?
 
   @@index([kind, at])
+  @@map("Event")
 }

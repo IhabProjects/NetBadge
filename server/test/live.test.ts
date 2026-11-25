@@ -87,3 +87,16 @@ describe('POST /v1/live/consent', () => {
     expect(no.json().decision).toBe('declined');
   });
 });
+
+import { quickConsent } from '../src/pipeline/consent.js';
+
+describe('quickConsent (fast lane, words only)', () => {
+  it('finds a yes, and a no wins over any yes', () => {
+    expect(quickConsent('Sure, go ahead. Yes, fine by me.').said).toBe('yes');
+    expect(quickConsent('Yes. Actually no, I would rather not.')).toEqual({ said: 'no', quote: 'Actually no, I would rather not.' });
+    expect(quickConsent('So what do you do?').said).toBe('none');
+  });
+  it('ignores the announcement itself', () => {
+    expect(quickConsent('If everyone agrees, please say yes. If anyone says no, the recording is deleted.').said).toBe('none');
+  });
+});

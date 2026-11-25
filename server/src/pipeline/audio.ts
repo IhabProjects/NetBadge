@@ -34,14 +34,15 @@ export async function withPlainAudio<T>(encPath: string, seconds: number | null,
 }
 
 /** Same as withPlainAudio for audio already in memory (live consent preview: never stored). */
-export async function withAudioBuffer<T>(data: Buffer, seconds: number | null, fn: (file: string) => Promise<T>): Promise<T> {
+export async function withAudioBuffer<T>(data: Buffer, seconds: number | null, fn: (file: string) => Promise<T>, skip = 0): Promise<T> {
   const dir = await mkdtemp(path.join(tmpdir(), 'netbadge-'));
   try {
     const src = path.join(dir, 'in');
     const out = path.join(dir, 'out.mp3');
     await writeFile(src, fixGrowingWav(data), { mode: 0o600 });
     const trim = seconds === null ? [] : ['-t', String(seconds)];
-    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', src, ...trim, '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '48k', out]);
+    const from = skip > 0 ? ['-ss', String(skip)] : [];
+    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...from, '-i', src, ...trim, '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '48k', out]);
     return await fn(out);
   } finally {
     await rm(dir, { recursive: true, force: true });

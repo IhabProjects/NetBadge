@@ -20,14 +20,14 @@ import { ANNOUNCEMENT } from '@/data/announcement';
 import { api } from '@/data/api';
 import { offset } from '@/data/format';
 import { useStore } from '@/data/store';
-import { checkLive, PHONE_RECORDING, type LiveResult } from '@/data/liveConsent';
+import { checkLive, PHONE_RECORDING, type LiveResult, type QuickResult } from '@/data/liveConsent';
 import { enqueue, fileCrc, inbox, whenDecided } from '@/data/uploads';
 import { color, font, layout, radius, space } from '@/theme';
 import { haptic } from '@/theme/platform';
 
 type Phase = 'starting' | 'announcing' | 'recording' | 'checking' | 'queued' | 'deleted' | 'denied';
 const ANNOUNCE_MS = 9978; // length of assets/audio/announce.m4a (npm run prompts in server/)
-const LIVE_EVERY_MS = 3500;
+const LIVE_EVERY_MS = 1500;
 const LIVE_UNTIL_SEC = 36; // consent window (30 s) + a little for the last words
 
 const CHECK_STEPS = [
@@ -56,43 +56,60 @@ export default function Record() {
   const [level, setLevel] = useState<number[]>(() => Array(BARS).fill(0));
   const [wait, setWait] = useState(0);
   const [liveRes, setLiveRes] = useState<LiveResult | null>(null);
+  const [quick, setQuick] = useState<QuickResult | null>(null);
   const [liveState, setLiveState] = useState<'idle' | 'checking' | 'offline' | 'closed'>('idle');
 
-  // Live consent preview (phone only): every few seconds after the announcement, until the 30 s window
-  // has been heard or someone said no. Display only; the full check runs after Stop.
+  // Live consent preview (phone only), two lanes after the announcement, until the 30 s window is heard:
+  // fast = words only, every ~1.5 s, so a yes or a no shows as it is said; voices = speaker-labelled, back to back.
+  // Display only: it never blocks anything; the full check runs after Stop.
   useEffect(() => {
     if (phase !== 'recording') return;
-    let busy = false;
-    let seq = 0;
     let done = false;
-    const tick = async () => {
-      if (busy || done) return;
-      const elapsed = (Date.now() - startedAt.current) / 1000;
-      if (elapsed > LIVE_UNTIL_SEC) {
+    let fastBusy = false;
+    let voicesBusy = false;
+    let seq = 0;
+    const skip = Math.floor(ANNOUNCE_MS / 1000);
+    const over = () => (Date.now() - startedAt.current) / 1000 > LIVE_UNTIL_SEC;
+    const declined = () => {
+      done = true;
+      haptic.warning();
+      AccessibilityInfo.announceForAccessibility('Someone said no. Delete the recording.');
+    };
+    const tick = () => {
+      if (done) return;
+      if (over()) {
         done = true;
         setLiveState('closed');
         return;
       }
       if (!online || !recorder.uri) return setLiveState('offline');
-      busy = true;
       setLiveState('checking');
-      const r = await checkLive(recorder.uri, seq++);
-      busy = false;
-      if (done) return;
-      if (r) {
-        setLiveRes(r);
-        if (r.decision === 'declined') {
-          done = true;
-          haptic.warning();
-          AccessibilityInfo.announceForAccessibility('Someone said no. Delete the recording.');
-        }
+      const uri = recorder.uri;
+      if (!fastBusy) {
+        fastBusy = true;
+        void checkLive(uri, seq, 'fast', skip).then((q) => {
+          fastBusy = false;
+          if (done || !q) return;
+          setQuick(q);
+          if (q.said === 'no') declined();
+        });
+      }
+      if (!voicesBusy) {
+        voicesBusy = true;
+        void checkLive(uri, seq++, 'voices', skip).then((r) => {
+          voicesBusy = false;
+          if (done || !r) return;
+          setLiveRes(r);
+          if (r.decision === 'declined') declined();
+        });
       }
     };
-    void tick();
-    const t = setInterval(() => void tick(), LIVE_EVERY_MS);
+    const t = setInterval(tick, LIVE_EVERY_MS);
+    const first = setTimeout(tick, 1200); // give the first words a moment to be recorded
     return () => {
       done = true;
       clearInterval(t);
+      clearTimeout(first);
     };
   }, [phase, online, recorder]);
 
@@ -346,13 +363,13 @@ export default function Record() {
               <AnnounceProgress />
             </Card>
           ) : (
-            <LiveConsent res={liveRes} state={liveState} />
+            <LiveConsent res={liveRes} quick={quick} state={liveState} />
           )}
 
           <View style={{ flex: 1 }} />
 
           <View style={s.controls}>
-            {liveRes?.decision === 'declined' ? (
+            {liveRes?.decision === 'declined' || quick?.said === 'no' ? (
               <>
                 <Button
                   kind="danger"
@@ -391,69 +408,65 @@ export default function Record() {
 
 const BARS = 32;
 
-/** Live list of voices heard in the consent window and what each said (preview, phone only). */
-function LiveConsent({ res, state }: { res: LiveResult | null; state: 'idle' | 'checking' | 'offline' | 'closed' }) {
+/**
+ * Live consent strip (preview, phone only). Compact on purpose: people keep talking, the strip updates.
+ * Words come first (fast lane), voices fill in when the slower speaker check returns.
+ */
+function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: QuickResult | null; state: 'idle' | 'checking' | 'offline' | 'closed' }) {
   const voices = res?.voices ?? [];
+  const no = res?.decision === 'declined' || quick?.said === 'no';
+  const allYes = !no && res?.decision === 'agreed';
   const yes = voices.filter((v) => v.stance === 'yes').length;
-  const status =
-    res?.decision === 'declined'
-      ? 'Someone said no'
-      : res?.decision === 'agreed'
-        ? `${voices.length} voices · all said yes`
-        : state === 'offline'
-          ? 'Needs internet'
-          : voices.length === 0
-            ? 'Listening…'
-            : voices.length === 1
-              ? 'Only one voice so far'
-              : `${yes} of ${voices.length} said yes`;
+  const status = no
+    ? 'Someone said no'
+    : allYes
+      ? `${voices.length} voices · all said yes`
+      : state === 'offline'
+        ? 'Checked after you stop (offline)'
+        : voices.length >= 2
+          ? `${yes} of ${voices.length} voices said yes`
+          : quick?.said === 'yes'
+            ? 'Heard a yes'
+            : 'Listening for a yes';
+  const heard = no ? (voices.find((v) => v.stance === 'no')?.quote ?? quick?.quote) : quick?.quote || voices.find((v) => v.stance === 'yes')?.quote;
   return (
-    <Card style={{ gap: space.md }}>
+    <View style={[s.strip, no && s.stripNo]} accessibilityLiveRegion="polite" accessible accessibilityLabel={`Live consent check: ${status}`}>
       <View style={s.liveHead}>
-        <ShieldCheck size={18} strokeWidth={1.75} color={color.ink} />
-        <T variant="label" style={{ flex: 1 }}>
-          Live consent check
+        {no ? (
+          <X size={18} strokeWidth={2.25} color={color.onAccent} />
+        ) : allYes ? (
+          <Check size={18} strokeWidth={2.25} color={color.accent} />
+        ) : (
+          <ShieldCheck size={18} strokeWidth={1.75} color={color.ink} />
+        )}
+        <T variant="label" color={no ? color.onAccent : color.ink} style={{ flex: 1 }}>
+          {status}
         </T>
-        {state === 'checking' && res === null ? <ActivityIndicator size="small" color={color.accent} /> : null}
-        <View style={[s.chip, res?.decision === 'declined' && { backgroundColor: color.ink }]}>
-          <T variant="caption" color={res?.decision === 'declined' ? color.onAccent : color.ink}>
-            {status}
-          </T>
-        </View>
+        {state === 'checking' && !no && !allYes ? <ActivityIndicator size="small" color={color.accent} /> : null}
       </View>
-
-      {voices.length === 0 ? (
-        <T variant="meta">{state === 'offline' ? 'The check runs after you stop, once you are online.' : 'Ask everyone to say yes out loud. Each voice appears here.'}</T>
-      ) : (
-        <View style={{ gap: space.sm }} accessibilityLiveRegion="polite">
+      {heard ? (
+        <T variant="meta" color={no ? 'rgba(244,242,238,0.85)' : color.secondary} numberOfLines={1}>
+          Heard: “{heard}”
+        </T>
+      ) : null}
+      {voices.length ? (
+        <View style={s.voices}>
           {voices.map((v, i) => (
-            <View key={v.speaker} style={s.voiceRow}>
-              <View style={[s.voiceIcon, v.stance === 'no' && { backgroundColor: color.ink }]}>
-                {v.stance === 'yes' ? (
-                  <Check size={16} strokeWidth={2.5} color={color.accent} />
-                ) : v.stance === 'no' ? (
-                  <X size={16} strokeWidth={2.5} color={color.onAccent} />
-                ) : (
-                  <Clock size={16} strokeWidth={2} color={color.slate} />
-                )}
-              </View>
-              <View style={{ flex: 1 }}>
-                <T variant="label">
-                  {`Voice ${i + 1} · ${v.stance === 'yes' ? 'said yes' : v.stance === 'no' ? 'said no' : 'no yes yet'}`}
-                </T>
-                <T variant="meta" numberOfLines={1}>
-                  {`“${v.quote}”`}
-                </T>
-              </View>
+            <View key={v.speaker} style={[s.voiceChip, v.stance === 'yes' && s.voiceYes, v.stance === 'no' && s.voiceNo]}>
+              {v.stance === 'yes' ? <Check size={12} strokeWidth={2.5} color={color.accent} /> : v.stance === 'no' ? <X size={12} strokeWidth={2.5} color={color.onAccent} /> : <Clock size={12} strokeWidth={2} color={color.slate} />}
+              <T variant="caption" color={v.stance === 'no' ? color.onAccent : color.ink}>
+                Voice {i + 1}
+              </T>
             </View>
           ))}
         </View>
-      )}
-
-      <T variant="caption">
-        {state === 'closed' ? 'Consent window heard. ' : ''}Preview only: the final check runs on the full recording after you stop.
-      </T>
-    </Card>
+      ) : null}
+      {!no ? (
+        <T variant="caption" color={color.secondary}>
+          {state === 'closed' ? 'Consent window heard. ' : 'Keep talking. '}Checked again on the full recording after you stop.
+        </T>
+      ) : null}
+    </View>
   );
 }
 
@@ -540,9 +553,12 @@ const s = StyleSheet.create({
   stageBar: { height: 4, borderRadius: 2, backgroundColor: color.borderSubtle },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   liveHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  chip: { paddingHorizontal: space.sm, height: 26, borderRadius: radius.pill, backgroundColor: color.chip, justifyContent: 'center' },
-  voiceRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  voiceIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: color.chip, alignItems: 'center', justifyContent: 'center' },
+  strip: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle, padding: space.lg, gap: space.sm },
+  stripNo: { backgroundColor: color.ink, borderColor: color.ink },
+  voices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  voiceChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.sm, height: 26, borderRadius: radius.pill, backgroundColor: color.chip },
+  voiceYes: { backgroundColor: 'rgba(31,59,92,0.10)' },
+  voiceNo: { backgroundColor: 'rgba(244,242,238,0.18)' },
   track: { height: 3, borderRadius: 2, backgroundColor: color.borderSubtle, overflow: 'hidden', marginTop: space.xs },
   fill: { height: 3, backgroundColor: color.accent },
   controls: { gap: space.sm },

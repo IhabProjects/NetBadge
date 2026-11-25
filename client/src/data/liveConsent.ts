@@ -29,14 +29,20 @@ export const PHONE_RECORDING: RecordingOptions = {
 
 export type LiveVoice = { speaker: string; stance: 'yes' | 'no' | 'none'; quote: string; t: number };
 export type LiveResult = { voices: LiveVoice[]; decision: 'agreed' | 'declined' | 'unclear'; reason: string | null; basis: string };
+export type QuickResult = { said: 'yes' | 'no' | 'none'; quote: string };
 
 export const mimeFor = (uri: string) => (uri.endsWith('.wav') ? 'audio/wav' : uri.endsWith('.aac') ? 'audio/aac' : 'audio/mp4');
 
-/** One check of the recording so far. null when offline, busy or the server could not transcribe. */
-export async function checkLive(uri: string, seq: number): Promise<LiveResult | null> {
+/**
+ * One check of the recording so far. "fast" = words only (~1-2 s), "voices" = speaker-labelled (slower).
+ * `skip` = seconds of announcement the server can ignore. null when offline, busy or failed.
+ */
+export async function checkLive(uri: string, seq: number, mode: 'fast', skip: number): Promise<QuickResult | null>;
+export async function checkLive(uri: string, seq: number, mode: 'voices', skip: number): Promise<LiveResult | null>;
+export async function checkLive(uri: string, seq: number, mode: 'fast' | 'voices', skip: number): Promise<QuickResult | LiveResult | null> {
   if (!apiConfigured) return null;
   try {
-    const res = await new File(uri).upload(`${API_URL}/v1/live/consent?seq=${seq}`, {
+    const res = await new File(uri).upload(`${API_URL}/v1/live/consent?seq=${seq}&mode=${mode}&skip=${skip}`, {
       httpMethod: 'POST',
       uploadType: UploadType.MULTIPART,
       fieldName: 'audio',
@@ -44,7 +50,7 @@ export async function checkLive(uri: string, seq: number): Promise<LiveResult | 
       headers: await authHeaders(),
     });
     if (res.status !== 200) return null;
-    return JSON.parse(res.body) as LiveResult;
+    return JSON.parse(res.body) as QuickResult | LiveResult;
   } catch {
     return null;
   }

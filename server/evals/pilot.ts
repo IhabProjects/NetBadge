@@ -27,7 +27,7 @@ console.log(`NetBadge pilot metrics  recordings=${recs.length}  done=${done.leng
 line('NFR1 summary <= 10 min after upload', `${within(600_000)}/${lat.length} ${pct(within(600_000), lat.length)}`, lat.length ? within(600_000) / lat.length >= 0.9 : undefined);
 line('P8   summary <= 5 min after sync', `${within(300_000)}/${lat.length} ${pct(within(300_000), lat.length)}`);
 
-const ratings = await prisma.event.findMany({ where: { kind: 'rating' } });
+const ratings = await prisma.log.findMany({ where: { kind: 'rating' } });
 for (const [id, target] of [['NFR3', 'transcript'], ['NFR4', 'summary']] as const) {
   const rs = ratings.filter((e) => (e.data as { target?: string }).target === target);
   const good = rs.filter((e) => Number((e.data as { score?: number }).score) >= 4).length;
@@ -37,10 +37,10 @@ for (const [id, target] of [['NFR3', 'transcript'], ['NFR4', 'summary']] as cons
 const agreedAll = recs.filter((r) => r.conversation?.decision === 'agreed');
 const lost = agreedAll.filter((r) => r.status === 'failed').length;
 line('NFR7 agreed recordings transcribed without loss', `${agreedAll.length - lost}/${agreedAll.length} ${pct(agreedAll.length - lost, agreedAll.length)}`, agreedAll.length ? (agreedAll.length - lost) / agreedAll.length >= 0.95 : undefined);
-const tx = await prisma.event.findMany({ where: { kind: { in: ['badge_transfer', 'badge_transfer_failed'] } } });
+const tx = await prisma.log.findMany({ where: { kind: { in: ['badge_transfer', 'badge_transfer_failed'] } } });
 line('     badge transfers ok / failed', `${tx.filter((e) => e.kind === 'badge_transfer').length} / ${tx.filter((e) => e.kind === 'badge_transfer_failed').length}`);
 
-const decisions = await prisma.event.findMany({ where: { kind: 'consent_decision' } });
+const decisions = await prisma.log.findMany({ where: { kind: 'consent_decision' } });
 const logged = new Set(decisions.filter((e) => (e.data as { decision?: string }).decision === 'agreed').map((e) => e.conversationId));
 const keptWithoutLog = agreedAll.filter((r) => r.conversation && !logged.has(r.conversation.id)).length;
 line('NFR12 kept recordings with a logged agreed decision', `${agreedAll.length - keptWithoutLog}/${agreedAll.length}`, keptWithoutLog === 0);
@@ -57,7 +57,7 @@ const known = new Set(recs.map((r) => r.audioPath).filter(Boolean).map((p) => pa
 const orphans = existsSync(audioDir) ? readdirSync(audioDir).filter((f) => !known.has(f)).length : 0;
 line('NFR11 audio files with no recording (deleted data left)', `${orphans}`, orphans === 0);
 
-const declines = await prisma.event.findMany({ where: { kind: { in: ['badge_declined', 'phone_declined'] } } });
+const declines = await prisma.log.findMany({ where: { kind: { in: ['badge_declined', 'phone_declined'] } } });
 const n = declines.reduce((s, e) => s + Number((e.data as { count?: number }).count ?? 1), 0);
 line('R5   declines by double press / phone delete', `${n}`);
 const byDecision = (d: string) => done.filter((r) => r.conversation?.decision === d).length;

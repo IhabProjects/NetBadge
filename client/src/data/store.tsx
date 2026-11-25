@@ -2,7 +2,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, apiConfigured } from './api';
-import type { Conversation } from './types';
+import type { Conversation, EventSummary } from './types';
 import { flushUploads, pollProcessing, subscribeUploads, type Processing, type Upload } from './uploads';
 
 export type Toast = { id: number; message: string; action?: { label: string; onPress: () => void } };
@@ -15,6 +15,8 @@ type Store = {
   status: LoadStatus;
   /** Visible conversations, newest first (FR18). Pending deletes are hidden. */
   conversations: Conversation[];
+  /** Events (home structure), newest first. Each groups its conversations. */
+  events: EventSummary[];
   get: (id: string) => Conversation | undefined;
   load: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -36,6 +38,7 @@ const Ctx = createContext<Store | null>(null);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<LoadStatus>(apiConfigured ? 'loading' : 'unconfigured');
   const [all, setAll] = useState<Conversation[]>([]);
+  const [events, setEvents] = useState<EventSummary[]>([]);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [online, setOnline] = useState(true);
   const [queued, setQueued] = useState<Upload[]>([]);
@@ -53,7 +56,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const fetchList = useCallback(async () => setAll(await api.listConversations()), []);
+  const fetchList = useCallback(async () => {
+    const [cs, es] = await Promise.all([api.listConversations(), api.listEvents()]);
+    setAll(cs);
+    setEvents(es);
+  }, []);
 
   const load = useCallback(async () => {
     if (!apiConfigured) return;
@@ -69,11 +76,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!apiConfigured) return;
     let alive = true;
-    api
-      .listConversations()
-      .then((list) => {
+    Promise.all([api.listConversations(), api.listEvents()])
+      .then(([list, evs]) => {
         if (!alive) return;
         setAll(list);
+        setEvents(evs);
         setStatus('ready');
       })
       .catch(() => alive && setStatus('error'));
@@ -166,8 +173,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ status, conversations, get, load, refresh, remove, queued, processing, kickUploads, online, toast, showToast, dismissToast }),
-    [status, conversations, get, load, refresh, remove, queued, processing, kickUploads, online, toast, showToast, dismissToast],
+    () => ({ status, conversations, events, get, load, refresh, remove, queued, processing, kickUploads, online, toast, showToast, dismissToast }),
+    [status, conversations, events, get, load, refresh, remove, queued, processing, kickUploads, online, toast, showToast, dismissToast],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

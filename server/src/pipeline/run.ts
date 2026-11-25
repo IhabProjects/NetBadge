@@ -5,6 +5,9 @@
  *     agreed -> transcribing (full, FR13) -> delete audio (FR20) -> summarising (FR15-17) -> done
  * Each stage is persisted, so a restart resumes where it stopped.
  */
+import { brainFor } from '../agents/brain.js';
+import { contactCard } from '../agents/contact.js';
+import { assignEvent, profileOf } from '../agents/library.js';
 import { prisma } from '../db.js';
 import { logEvent } from '../events.js';
 import { decryptJson, encryptJson } from '../lib/crypto.js';
@@ -67,6 +70,7 @@ async function runStages(id: string, deps: Deps): Promise<void> {
       });
       await logEvent('consent_decision', { userId: rec.userId, conversationId: conv.id, data: { decision: c.decision, basis: c.basis, speakers: c.speakersHeard, llm: deps.llm.name } });
       await removeAudio(id, rec.userId, rec.audioPath);
+      await assignEvent(rec.userId, conv.id, rec.startedAt);
       const now = new Date();
       await prisma.recording.update({ where: { id }, data: { status: 'done', decidedAt: now, doneAt: now } });
       return;
@@ -77,6 +81,7 @@ async function runStages(id: string, deps: Deps): Promise<void> {
       data: { userId: rec.userId, recordingId: id, startedAt: rec.startedAt, decision: 'agreed', payload: encryptJson(payload) },
     });
     await logEvent('consent_decision', { userId: rec.userId, conversationId: conv.id, data: { decision: 'agreed', basis: c.basis, speakers: c.speakersHeard, llm: deps.llm.name } });
+    await assignEvent(rec.userId, conv.id, rec.startedAt);
     rec = await prisma.recording.update({ where: { id }, data: { status: 'transcribing', decidedAt: new Date() } });
   }
 
@@ -102,8 +107,10 @@ async function runStages(id: string, deps: Deps): Promise<void> {
   if (rec.status === 'summarising' || rec.status === 'failed') {
     rec = await prisma.recording.update({ where: { id }, data: { status: 'summarising', error: null } });
     const transcript = payload.transcript ?? [];
-    const g = ground(transcript, await deps.llm.draftSummary(transcript));
+    const g = ground(transcript, await deps.llm.draftSummary(transcript, await profileOf(rec.userId)));
     payload = { ...payload, summary: g.summary, title: g.title, tags: g.tags };
+    // Contact card (who, needs, offers, promises): every item cites the transcript or is dropped.
+    payload.contact = await contactCard(brainFor(deps.llm), transcript, await profileOf(rec.userId)).catch(() => null);
     await prisma.conversation.update({ where: { id: conv.id }, data: { payload: encryptJson(payload) } });
     const doneAt = new Date();
     await prisma.recording.update({ where: { id }, data: { status: 'done', doneAt } });
@@ -150,6 +157,8 @@ export async function sweepStale(now = new Date()) {
       prisma.recording.update({ where: { id: r.id }, data: { status: 'done', audioPath: null, audioDeletedAt: r.audioPath ? now : null, error: r.error ?? 'Timeout', decidedAt: now, doneAt: now } }),
       prisma.conversation.create({ data: { userId: r.userId, recordingId: r.id, startedAt: r.startedAt, decision: 'unclear', reason: REASONS.timeout } }),
     ]);
+    const conv = await prisma.conversation.findUnique({ where: { recordingId: r.id }, select: { id: true } });
+    if (conv) await assignEvent(r.userId, conv.id, r.startedAt);
     await logEvent('consent_decision', { userId: r.userId, data: { decision: 'unclear', basis: 'timeout', recordingId: r.id } });
   }
   return stale.length;

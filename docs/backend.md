@@ -57,7 +57,7 @@ Code decides "Not enough to summarise" (<3 usable segments or <40 words). Each p
 | GET | /v1/conversations, /:id | client `Conversation` contract, newest first, finished only |
 | DELETE | /v1/conversations/:id | audio file + all rows (FR19) |
 | POST | /v1/conversations/:id/ratings | {target: transcript|summary, score 1-5} -> event only |
-| POST | /v1/events | client events (badge_transfer, badge_transfer_failed, badge_declined, upload_queued, phone_declined); numbers/codes only |
+| POST | /v1/logs | client log events (badge_transfer, badge_transfer_failed, badge_declined, upload_queued, phone_declined); numbers/codes only |
 
 ## Data (prisma/schema.prisma)
 User · Recording (status, encrypted audio path, idempotency key) · Conversation (decision, reason, encrypted `payload` bytes) · Event (FR22: ids, decisions, rule names, scores; never content).
@@ -73,3 +73,12 @@ User · Recording (status, encrypted audio path, idempotency key) · Conversatio
 - `npm run seed:user -- --password <pw> --profile seed/ihab.json` creates/updates a user whose bearer token is `<pw>`.
 - client/.env `EXPO_PUBLIC_API_TOKEN=<pw>`: the app uses that account and loads its profile from the server. Unset = one new account per install (pilot).
 - Dev only: the token is a weak password and the server is plain HTTP on the LAN.
+
+## Agentic layer (src/agents/, src/routes/agentic.ts)
+- Events: every conversation belongs to one. Auto events group conversations < 3 h apart; a named event (calendar/web/manual) adopts conversations within ±1 h of its time and removes emptied auto events. Model `Event` (table NetworkEvent); analytics model is `Log` (table "Event", endpoint /v1/logs).
+- Contact card (pipeline, after the summary): name/role/company kept only if said; needs/offers/promises need a word-for-word quote (needs/offers from the other speaker). The summary and contact agents get the user's profile so they describe the OTHER person.
+- Ranking (POST /v1/events/:id/rank, cached by goal + conversation set): ranked only with the other person's verbatim quote; rules mode abstains. Follow-up (POST /v1/conversations/:id/followup): detail quote verified, else retry, else template; LinkedIn ≤ 300 chars.
+- Finder (POST /v1/events/find: calendar entry / link / words) and Discover (POST /v1/events/discover: city + window + fields + keyword → up to 12 events, flyer = page og:image) use OpenAI web_search. Discover takes ~50 s.
+- Ask (POST /v1/ask): OpenAI function-calling loop (list_events, search, get_conversation, list_promises), ≤ 6 steps; citations verified.
+- Live consent: two lanes. `mode=fast` gpt-4o-mini-transcribe text → yes/no in ~1-2 s; `mode=voices` diarized → per-voice stance. `skip` = announcement seconds.
+- Agent e2e: `npm run eval:agents -- --token <test token>` (TTS conversations → real pipeline → every agent). 2026-11-25: investor ranked first with her own quote; drafts cite real details; promises found; synthetic per-line TTS voices sometimes split into 3-4 diarized speakers → unclear (fails safe).

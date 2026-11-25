@@ -19,6 +19,8 @@ export interface Stt {
    * purpose "full" must also give a confidence per segment (FR13), or null when the provider cannot.
    */
   transcribe(file: string, ctx: { recordingId: string; seq: number; purpose: SttPurpose }): Promise<Segment[]>;
+  /** Fast text only (no speakers), for the live consent preview. Optional. */
+  quick?(file: string): Promise<string>;
 }
 
 type Timed = { start: number; end: number };
@@ -70,6 +72,12 @@ export class OpenAiStt implements Stt {
       chunking_strategy: 'auto',
       language: 'en',
     }) as unknown as Promise<TranscriptionDiarized>;
+  }
+
+  /** ~1-2 s for a short clip: words only, used to show a yes/no as soon as it is said. */
+  async quick(file: string): Promise<string> {
+    const r = (await this.client.audio.transcriptions.create({ file: createReadStream(file), model: 'gpt-4o-mini-transcribe', response_format: 'text', language: 'en' })) as unknown as string;
+    return String(r).trim();
   }
 
   async transcribe(file: string, ctx: { purpose: SttPurpose }): Promise<Segment[]> {

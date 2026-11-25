@@ -1,0 +1,191 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { crc32 } from 'node:zlib';
+
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import type { Brain } from '../src/agents/brain.js';
+import { contactCard } from '../src/agents/contact.js';
+import { draftFollowUp } from '../src/agents/followup.js';
+import { rankEvent } from '../src/agents/rank.js';
+import { buildApp } from '../src/app.js';
+import { prisma } from '../src/db.js';
+import { RulesLlm } from '../src/providers/llm.js';
+import { AGREED, ScriptStt } from './doubles.js';
+
+const fake = (out: Record<string, unknown>): Brain => ({ vendor: null, model: 'fake', fast: 'fake', fake: (name) => out[name] });
+const none: Brain = { vendor: null, model: '', fast: '' };
+
+describe('contact card agent: only what the transcript says', () => {
+  it('keeps grounded items, drops invented ones and the user’s own words as "needs"', async () => {
+    const c = await contactCard(
+      fake({
+        contact: {
+          me: 'Speaker A',
+          name: 'Karim',
+          role: 'payments startup',
+          company: '',
+          needs: [
+            { text: 'Merchant onboarding is slow', quote: 'onboarding merchants. Every shop wants a visit' },
+            { text: 'Needs funding', quote: 'we need two million dirhams to grow' },
+            { text: 'Trade associations', quote: 'Have you tried working through the trade associations?' },
+          ],
+          offers: [],
+          promises: [{ by: 'me', text: 'Send the incubator link', quote: 'I will send it tonight.', due: 'tonight' }],
+          email: 'karim@example.com',
+          linkedin: '',
+          phone: '',
+        },
+      }),
+      AGREED,
+      { name: 'Ihab' },
+    );
+    expect(c).not.toBeNull();
+    expect(c!.me).toBe('Speaker A');
+    expect(c!.name).toBe(''); // never said out loud
+    expect(c!.email).toBe('');
+    expect(c!.role).toBe('payments startup');
+    expect(c!.needs.map((n) => n.text)).toEqual(['Merchant onboarding is slow']);
+    expect(c!.promises).toHaveLength(1);
+    expect(c!.promises[0]).toMatchObject({ by: 'me', due: 'tonight', done: false, t: 340 });
+  });
+
+  it('returns null without a model', async () => {
+    expect(await contactCard(none, AGREED, {})).toBeNull();
+  });
+});
+
+describe('ranking agent: evidence over assertion, abstain rather than guess', () => {
+  const items = [
+    { id: 'c1', title: 'Payments founder', transcript: AGREED, contact: null, summary: '' },
+    { id: 'c2', title: 'Other', transcript: AGREED, contact: null, summary: '' },
+    { id: 'c3', title: 'Thin', transcript: AGREED.slice(0, 3), contact: null, summary: '' },
+  ];
+
+  it('ranks only with a real quote; the rest is "not enough to rank"', async () => {
+    const r = await rankEvent(
+      fake({
+        ranking: {
+          ranked: [
+            { conversationId: 'c1', score: 90, reason: 'Starting a retail pilot', quote: 'We start a pilot with two retailers next month' },
+            { conversationId: 'c2', score: 95, reason: 'Wants to invest', quote: 'I would love to invest in your company' },
+          ],
+          notEnough: [],
+        },
+      }),
+      'Find customers',
+      items,
+    );
+    expect(r.ranked.map((x) => x.conversationId)).toEqual(['c1']);
+    expect(r.ranked[0]!.t).toBe(220);
+    expect(r.notEnough.sort()).toEqual(['c2', 'c3']);
+  });
+
+  it('never invents an order without a model', async () => {
+    const r = await rankEvent(none, 'Find customers', items);
+    expect(r.ranked).toEqual([]);
+    expect(r.by).toBe('none');
+  });
+});
+
+describe('follow-up drafter: the detail must be real', () => {
+  const input = { channel: 'linkedin' as const, language: 'en' as const, me: { name: 'Ihab' }, eventTitle: 'Demo Day', goal: 'Find customers', contact: null, transcript: AGREED, summary: '' };
+
+  it('uses the model draft when its detail is in the transcript, within the LinkedIn limit', async () => {
+    const d = await draftFollowUp(fake({ followup: { subject: '', text: 'Hi! '.repeat(120), detailQuote: 'pilot with two retailers next month' } }), input);
+    expect(d.detailQuote).toBe('pilot with two retailers next month');
+    expect(d.text.length).toBeLessThanOrEqual(300);
+    expect(d.t).toBe(220);
+  });
+
+  it('falls back to a template when the detail is invented', async () => {
+    const d = await draftFollowUp(fake({ followup: { subject: '', text: 'Congrats on your Series A', detailQuote: 'we just closed our Series A' } }), input);
+    expect(d.text).not.toContain('Series A');
+    expect(d.text).toContain('Demo Day');
+  });
+});
+
+describe('events API (rules mode)', () => {
+  let app: FastifyInstance;
+  let audio: Buffer;
+  let token: string;
+  const auth = () => ({ authorization: `Bearer ${token}` });
+
+  beforeAll(async () => {
+    app = await buildApp({ stt: new ScriptStt([AGREED]), llm: new RulesLlm() });
+    const wav = path.join(tmpdir(), 'nb-agents.wav');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=3', wav]);
+    audio = readFileSync(wav);
+    token = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>().token;
+  });
+  afterAll(() => app.close());
+
+  async function record(startedAt: number) {
+    const b = '----nb' + startedAt;
+    const payload = Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="audio"; filename="r.wav"\r\nContent-Type: audio/wav\r\n\r\n`), audio, Buffer.from(`\r\n--${b}--\r\n`)]);
+    const qs = `clientUploadId=a-${startedAt}&startedAt=${startedAt}&source=phone&crc32=${crc32(audio).toString(16).padStart(8, '0')}`;
+    const res = await app.inject({ method: 'POST', url: `/v1/recordings?${qs}`, headers: { ...auth(), 'content-type': `multipart/form-data; boundary=${b}` }, payload });
+    const id = res.json<{ id: string }>().id;
+    for (let i = 0; i < 200; i++) {
+      const r = (await app.inject({ method: 'GET', url: `/v1/recordings/${id}`, headers: auth() })).json<{ status: string; conversationId: string }>();
+      if (r.status === 'done') return r.conversationId;
+      await new Promise((x) => setTimeout(x, 30));
+    }
+    throw new Error('timeout');
+  }
+
+  it('groups nearby conversations into one event, then into the event the user names', async () => {
+    const t0 = Date.parse('2026-11-20T18:00:00Z');
+    const a = await record(t0);
+    const b = await record(t0 + 40 * 60_000);
+    const far = await record(t0 + 2 * 24 * 3600_000);
+    let events = (await app.inject({ method: 'GET', url: '/v1/events', headers: auth() })).json<{ id: string; source: string; counts: { agreed: number } }[]>();
+    expect(events).toHaveLength(2);
+    expect(events.find((e) => e.counts.agreed === 2)?.source).toBe('auto');
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/v1/events',
+      headers: auth(),
+      payload: { title: 'Demo Day', startsAt: t0 - 3600_000, endsAt: t0 + 3 * 3600_000, source: 'web', goal: 'Find customers', brief: { theme: 'Fintech demo day', sources: [{ title: 'Luma', url: 'https://lu.ma/x' }] } },
+    });
+    expect(created.statusCode).toBe(200);
+    const id = created.json<{ id: string }>().id;
+    events = (await app.inject({ method: 'GET', url: '/v1/events', headers: auth() })).json();
+    expect(events).toHaveLength(2); // the emptied auto event is gone
+    const detail = (await app.inject({ method: 'GET', url: `/v1/events/${id}`, headers: auth() })).json<{ conversations: { id: string }[]; brief: { theme: string }; rankingStale: boolean }>();
+    expect(detail.conversations.map((c) => c.id).sort()).toEqual([a, b].sort());
+    expect(detail.brief.theme).toBe('Fintech demo day');
+    expect(detail.rankingStale).toBe(true);
+    expect(detail.conversations.map((c) => c.id)).not.toContain(far);
+
+    const rank = (await app.inject({ method: 'POST', url: `/v1/events/${id}/rank`, headers: auth() })).json<{ ranked: unknown[]; notEnough: string[] }>();
+    expect(rank.ranked).toEqual([]); // rules mode abstains
+    expect(rank.notEnough).toHaveLength(2);
+
+    const draft = (await app.inject({ method: 'POST', url: `/v1/conversations/${a}/followup`, headers: auth(), payload: { channel: 'email', language: 'fr' } })).json<{ subject: string; text: string }>();
+    expect(draft.subject).toContain('Demo Day');
+    expect(draft.text).toContain('Bonjour');
+    expect((await app.inject({ method: 'POST', url: `/v1/conversations/${a}/followup/sent`, headers: auth(), payload: { channel: 'email' } })).statusCode).toBe(204);
+
+    const moved = await app.inject({ method: 'PUT', url: `/v1/conversations/${far}/event`, headers: auth(), payload: { eventId: id } });
+    expect(moved.statusCode).toBe(200);
+  });
+
+  it('answers questions from the user’s own conversations with real citations', async () => {
+    const a = (await app.inject({ method: 'POST', url: '/v1/ask', headers: auth(), payload: { question: 'Who is starting a pilot with retailers?' } })).json<{ citations: { quote: string }[] }>();
+    expect(a.citations.length).toBeGreaterThan(0);
+    expect(a.citations[0]!.quote).toMatch(/retailers/);
+  });
+
+  it('keeps users apart', async () => {
+    const other = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>().token;
+    const evs = (await app.inject({ method: 'GET', url: '/v1/events', headers: { authorization: `Bearer ${other}` } })).json<unknown[]>();
+    expect(evs).toEqual([]);
+  });
+});
+
+afterAll(() => prisma.$disconnect());

@@ -15,9 +15,15 @@ export type EventKind =
   | 'rating'
   | 'processing_failed'
   | 'pilot_purge'
+  | 'event_created'
+  | 'event_find'
+  | 'ranking'
+  | 'followup_drafted'
+  | 'followup_sent'
+  | 'ask'
   | ClientEvent;
 type Data = Record<string, string | number | boolean | null>;
 
 export function logEvent(kind: EventKind, e: { userId?: string | null; conversationId?: string | null; data?: Data } = {}) {
-  return prisma.event.create({ data: { kind, userId: e.userId ?? null, conversationId: e.conversationId ?? null, data: e.data ?? {} } });
+  return prisma.log.create({ data: { kind, userId: e.userId ?? null, conversationId: e.conversationId ?? null, data: e.data ?? {} } });
 }

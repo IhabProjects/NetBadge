@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router/js-tabs';
-import { CircleUser, IdCard, MessageSquare } from 'lucide-react-native';
+import { CalendarDays, CircleUser, IdCard, Sparkles } from 'lucide-react-native';
 import { StyleSheet } from 'react-native';
 
 import { color, font } from '@/theme';
@@ -26,10 +26,15 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="(home)"
         options={{
-          title: 'Conversations',
-          tabBarIcon: ({ color: c, focused }) => (
-            <MessageSquare size={24} strokeWidth={focused ? 2 : 1.5} color={c} />
-          ),
+          title: 'Events',
+          tabBarIcon: ({ color: c, focused }) => <CalendarDays size={24} strokeWidth={focused ? 2 : 1.5} color={c} />,
+        }}
+      />
+      <Tabs.Screen
+        name="ask"
+        options={{
+          title: 'Ask',
+          tabBarIcon: ({ color: c, focused }) => <Sparkles size={24} strokeWidth={focused ? 2 : 1.5} color={c} />,
         }}
       />
       <Tabs.Screen

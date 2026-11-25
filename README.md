@@ -61,6 +61,7 @@ Entrepreneurs meet dozens of people at startup events and forget most of what wa
 - **Cloud consent check** of the first 30 seconds. Each speaker needs their own audible yes.
 - **Grounded summaries.** Every point cites words from the transcript and opens the transcript at that moment. Points without a source are dropped.
 - **Offline-first.** Recordings wait safely on the phone and upload when the phone is back online. The badge deletes a file only after the phone confirms it arrived intact (CRC-32).
+- **Agentic after the event.** Conversations are grouped into events automatically, and the event's details are found from your calendar or the web. People are ranked against your goal with the words that justify it. A follow-up is drafted in one tap with a real detail from the talk. You can also ask questions across everything you heard.
 - **Privacy by default.** Audio is encrypted at rest and deleted as soon as it has been processed. Analytics events never contain content.
 
 ---
@@ -262,6 +263,68 @@ flowchart LR
     C -- "< 18 / 20" --> NO["Judge not used"]
 ```
 
+### 5. The agentic layer: events, people, follow-ups
+
+After a conversation is kept, a set of agents turns it into actions. They all follow the same rule as the consent check: **the model proposes, code verifies every quote it relies on, and with no model the agents hold back rather than guess** (PRD 7.1).
+
+```mermaid
+flowchart TB
+    subgraph Capture
+        R["Recording kept<br/>(everyone agreed)"] --> S["Grounded summary"]
+        S --> C["Contact card agent<br/>who · needs · offers · promises<br/>(each item quotes the transcript)"]
+    end
+    subgraph Events["Events (home screen)"]
+        G["Auto-grouping<br/>by time (3 h clusters,<br/>named events ± 1 h)"]
+        F["Event finder agent<br/>calendar · link · web search"]
+        D["Discover agent<br/>city + field + keyword → events with flyers"]
+        P["Prep agent<br/>pitch · who to look for · openers"]
+    end
+    subgraph Act["After the event"]
+        K["Ranking agent (PRD N4)<br/>people vs. the event goal<br/>reason + quote + time · abstains"]
+        W["Follow-up drafter (PRD N5)<br/>LinkedIn · email · WhatsApp<br/>with one real detail"]
+        T["Promises tracker"]
+        A["Ask NetBadge<br/>tool-using agent over your data<br/>answers with citations"]
+    end
+    C --> G
+    F --> G
+    D --> G
+    G --> K
+    C --> K
+    K --> W
+    C --> T
+    C --> A
+    G --> A
+    P -.-> G
+```
+
+| Agent | Input | Output | Code check |
+|---|---|---|---|
+| Contact card | Transcript + your profile (to tell which voice is you) | Name, role, company, needs, offers, promises with due dates | Every item's quote must be found word for word. Names, emails and phone numbers are kept only if said out loud. Needs and offers must come from the other person's words. |
+| Event finder | Calendar entry, pasted link (page is read), a few words, city, time | 1–3 candidate events with a brief (theme, organizers, speakers, audience, sources) | Nothing is saved until the user picks one. URLs must be real pages. |
+| Discover | City (from GPS or typed), time window, fields, keyword | Up to 12 real events with flyers | The flyer is the page's own `og:image`. Results outside the time window are dropped. Duplicates are removed. |
+| Ranking (PRD N4) | Event goal, contact cards, summaries, transcripts | Ranked people, each with a reason, a quote and its time, plus "Not enough to rank" | The quote must be the other person's words, word for word, or that person is not ranked. With no model the agent abstains and never invents an order. The prompt forbids ranking on name, gender, age, origin or accent. |
+| Follow-up drafter (PRD N5) | Channel, language (EN/FR), contact card, event, goal | An editable draft and the detail it rests on | The detail must be real, or the drafter retries once and then falls back to a template. Channel limits are enforced (LinkedIn 300 characters). |
+| Prep | Event brief, goal, profile | Pitch, who to look for, openers, questions | Advice only. It is shown as suggestions. |
+| Ask NetBadge | A question and chat history | An answer with citations | With OpenAI the model plans its own calls (`list_events`, `search`, `get_conversation`, `list_promises`), up to 6 steps. Only citations whose quote exists are kept. |
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant App
+    participant S as Server
+    participant M as Model (gpt-5.5)
+    U->>App: "Who should I send my deck to?"
+    App->>S: POST /v1/ask
+    loop up to 6 steps, chosen by the model
+        S->>M: question + tools
+        M-->>S: call search("deck") / get_conversation(id) / list_promises()
+        S->>S: run the tool on the user's own data only
+    end
+    M-->>S: answer + citations
+    S->>S: keep citations whose quote is in that transcript
+    S-->>App: answer, citations (open the transcript at that second)
+```
+
 ### Provider abstraction
 
 All model calls go through one `askModel(vendor, model, effort, task)` helper with a zod schema. Switching between OpenAI, Anthropic and code-only rules is one environment variable (`LLM_PROVIDER`). Any failure returns `null`, and the caller falls back to rules that are never more permissive.
@@ -327,9 +390,11 @@ The misses fail safe: an agreement that came out as "unclear" means a lost note,
 ```mermaid
 erDiagram
     User ||--o{ Recording : uploads
+    User ||--o{ NetworkEvent : attends
+    NetworkEvent ||--o{ Conversation : groups
     Recording ||--o| Conversation : "decided as"
-    User ||--o{ Event : logs
-    Conversation ||--o{ Event : "referenced by"
+    User ||--o{ Log : logs
+    Conversation ||--o{ Log : "referenced by"
 
     User {
         string id PK
@@ -356,7 +421,16 @@ erDiagram
         string reason "shown when not recorded"
         bytes payload "AES-256-GCM: transcript, summary, quote"
     }
-    Event {
+    NetworkEvent {
+        string id PK
+        string title
+        datetime startsAt
+        datetime endsAt
+        enum source "auto | calendar | web | manual"
+        string goal "drives the ranking"
+        bytes details "AES-256-GCM: brief, prep, ranking"
+    }
+    Log {
         string id PK
         string kind "upload_received, summary_ready, …"
         json data "numbers and codes only"
@@ -376,11 +450,20 @@ All `/v1` routes need `Authorization: Bearer <token>`, except `register`.
 | `POST` | `/v1/profile/linkedin-pdf` | Parse a LinkedIn "Save to PDF" export in memory |
 | `POST` | `/v1/recordings` | Multipart upload. `202` accepted · `200` duplicate · `422` CRC mismatch |
 | `GET` | `/v1/recordings/:id` | Processing status and conversation id |
+| `GET` `POST` | `/v1/events` | Events with counts, goal, brief, ranking, top contact and open promises; create one (its time window adopts nearby conversations) |
+| `GET` `PATCH` `DELETE` | `/v1/events/:id` | Detail with conversations; set the goal, apply a finder result |
+| `POST` | `/v1/events/find` | Event finder agent (calendar entry, link, words, city, time) |
+| `POST` | `/v1/events/discover` | Discover agent: events in a city and time window, by field and keyword, with flyers |
+| `POST` | `/v1/events/:id/rank` · `/prep` | Ranking agent · prep agent |
+| `PUT` | `/v1/conversations/:id/event` | Move a conversation to another event |
+| `POST` | `/v1/conversations/:id/followup` · `/followup/sent` | Draft a follow-up · log that it was sent (PRD metric) |
+| `GET` `PUT` | `/v1/promises` · `/v1/conversations/:id/promises/:i` | Promises tracker |
+| `POST` | `/v1/ask` | Ask NetBadge |
 | `POST` | `/v1/live/consent` | Live consent preview for a phone recording in progress (audio not stored) |
 | `GET` | `/v1/conversations` · `/:id` | Finished conversations, newest first |
 | `DELETE` | `/v1/conversations/:id` | Delete everything for that conversation |
 | `POST` | `/v1/conversations/:id/ratings` | 1–5 rating for the transcript or summary |
-| `POST` | `/v1/events` | Content-free client events |
+| `POST` | `/v1/logs` | Content-free client log events |
 | `GET` | `/health` | Liveness and active providers |
 
 Full details: [docs/backend.md](docs/backend.md).
@@ -522,7 +605,8 @@ Manual hardware tests TC-01 to TC-05 (agreed, declined, double-press delete, off
 - [ ] HTTPS deployment for the pilot
 - [ ] Judge calibration by a teammate
 - [ ] Darija and French transcription
-- [ ] Contact ranking against the event goal, and drafted follow-up messages (future work in the PRD)
+- [x] Events as the home screen; finder, discover (with flyers) and prep agents
+- [x] Ranking against the event goal and drafted follow-ups (PRD N4, N5), contact cards, promises, Ask NetBadge
 
 ---
 

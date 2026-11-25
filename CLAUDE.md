@@ -4,7 +4,7 @@ Consent-first networking badge (hardware prototype: NBeta) + mobile app.
 Master prompt: ~/Downloads/NetBadge_ClaudeCode_Prompt.md. Plan: docs/plan.md.
 
 ## Status
-Phases 0-2 done (docs/phase-2.md). Backend + evals + firmware + real app flow built (no mock/demo data).
+Phases 0-2 done (docs/phase-2.md). Backend + evals + firmware + real app flow built (no mock/demo data). Agentic layer: events home, finder/discover/prep, contact cards, ranking, follow-ups, promises, Ask (docs/backend.md).
 - server/ (docs/backend.md), firmware/ (firmware/README.md, XIAO ESP32-S3 Sense), app BLE transfer + upload queue + phone mic.
 - Tests/evals: docs/tests.md (TC-01..05 manual). FR7 text eval passes (rules); real-audio eval found + fixed the announcement-fragment bug.
 - Repo: github.com/IhabProjects/NetBadge (private).

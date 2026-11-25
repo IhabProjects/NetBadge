@@ -4,7 +4,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { Conversation } from './types';
+import type { Answer, Brief, Channel, DiscoveredEvent, Conversation, Draft, EventCandidate, EventDetail, EventSummary, Prep, PromiseRow, Ranking } from './types';
 
 const TOKEN_KEY = 'netbadge.token.v1';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
@@ -58,6 +58,19 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<T> 
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
+export type NewEvent = {
+  title: string;
+  startsAt: number;
+  endsAt: number;
+  venue?: string;
+  city?: string;
+  url?: string;
+  source: 'calendar' | 'web' | 'manual';
+  calendarId?: string;
+  goal?: string;
+  brief?: Brief;
+};
+
 export const api = {
   listConversations: () => call<Conversation[]>('/v1/conversations'),
   deleteConversation: (id: string) => call<void>(`/v1/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -65,9 +78,31 @@ export const api = {
   /** FR22: ratings are logged as events (NFR3, NFR4). */
   rate: (conversationId: string, target: 'transcript' | 'summary', score: number) =>
     call<void>(`/v1/conversations/${encodeURIComponent(conversationId)}/ratings`, { method: 'POST', body: JSON.stringify({ target, score }) }),
+  // Events (home structure) and the agents
+  listEvents: () => call<EventSummary[]>('/v1/events'),
+  getEvent: (id: string) => call<EventDetail>(`/v1/events/${encodeURIComponent(id)}`),
+  createEvent: (body: NewEvent) => call<{ id: string }>('/v1/events', { method: 'POST', body: JSON.stringify(body) }),
+  updateEvent: (id: string, body: Partial<NewEvent>) => call<{ id: string }>(`/v1/events/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteEvent: (id: string) => call<void>(`/v1/events/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  findEvent: (body: { at: number; tz?: string; calendar?: { title: string; startsAt: number; endsAt: number; location?: string }; url?: string; query?: string; city?: string }) =>
+    call<{ candidates: EventCandidate[] }>('/v1/events/find', { method: 'POST', body: JSON.stringify(body) }),
+  discoverEvents: (body: { city: string; lat?: number; lon?: number; from: number; to: number; fields: string[]; keywords: string; tz?: string }) =>
+    call<{ events: DiscoveredEvent[] }>('/v1/events/discover', { method: 'POST', body: JSON.stringify(body) }),
+  rank: (id: string) => call<Ranking>(`/v1/events/${encodeURIComponent(id)}/rank`, { method: 'POST', body: '{}' }),
+  prep: (id: string) => call<Prep>(`/v1/events/${encodeURIComponent(id)}/prep`, { method: 'POST', body: '{}' }),
+  moveConversation: (id: string, eventId: string | null) => call<void>(`/v1/conversations/${encodeURIComponent(id)}/event`, { method: 'PUT', body: JSON.stringify({ eventId }) }),
+  draft: (id: string, channel: Channel, language: 'en' | 'fr') =>
+    call<Draft>(`/v1/conversations/${encodeURIComponent(id)}/followup`, { method: 'POST', body: JSON.stringify({ channel, language }) }),
+  sent: (id: string, channel: Channel, edited: boolean) =>
+    call<void>(`/v1/conversations/${encodeURIComponent(id)}/followup/sent`, { method: 'POST', body: JSON.stringify({ channel, edited }) }),
+  promises: () => call<PromiseRow[]>('/v1/promises'),
+  setPromise: (id: string, index: number, done: boolean) =>
+    call<unknown>(`/v1/conversations/${encodeURIComponent(id)}/promises/${index}`, { method: 'PUT', body: JSON.stringify({ done }) }),
+  ask: (question: string, history: { role: 'user' | 'assistant'; content: string }[]) =>
+    call<Answer>('/v1/ask', { method: 'POST', body: JSON.stringify({ question, history }) }),
   /** FR22 client events: numbers and codes only, never content. */
   event: (kind: 'badge_transfer' | 'badge_transfer_failed' | 'badge_declined' | 'upload_queued' | 'phone_declined', data: Record<string, number | string | boolean> = {}) =>
-    call<void>('/v1/events', { method: 'POST', body: JSON.stringify({ kind, data }) }).catch(() => undefined),
+    call<void>('/v1/logs', { method: 'POST', body: JSON.stringify({ kind, data }) }).catch(() => undefined),
 };
 
 /** Server copy of the profile (after a reinstall, or a seeded dev account). null when none or offline. */

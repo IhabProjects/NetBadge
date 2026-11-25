@@ -1,64 +1,60 @@
 import { router, Stack } from 'expo-router';
-import { ArrowUpRight, CircleSlash, MessageSquare, SearchX, Trash2 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { ArrowUpRight, CalendarPlus, CalendarSearch, ChevronRight, ListChecks, Sparkles } from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
+import { ConversationRow, RowGroup, RowSep } from '@/components/ConversationRow';
 import { EmptyState, ErrorState, ListSkeleton, OfflineBanner } from '@/components/States';
-import { Pill, T } from '@/components/ui';
-import { isShownAsAgreed, notRecordedReason } from '@/data/consent';
-import { clock, dayLabel, minutes, offset } from '@/data/format';
-import { matchesFor, useProfile } from '@/data/profile';
+import { ListGroup, ListRow, Pill, T } from '@/components/ui';
+import { api } from '@/data/api';
+import { isShownAsAgreed } from '@/data/consent';
+import { dateTile, eventTitle, isUpcoming } from '@/data/events';
+import { offset } from '@/data/format';
 import { useStore } from '@/data/store';
-import type { Agreed, Conversation } from '@/data/types';
-import { color, font, layout, radius, space } from '@/theme';
+import type { EventSummary } from '@/data/types';
+import { color, font, icon, layout, radius, space } from '@/theme';
 import { haptic, isIOS } from '@/theme/platform';
 
-const RIPPLE = { color: 'rgba(21,26,33,0.06)' } as const;
-
-/** Home (FR18): summaries newest first, grouped by day. Search, pull to refresh, swipe to delete. */
-export default function Conversations() {
-  const { conversations, refresh, status, load, online } = useStore();
-  const { profile } = useProfile();
+/**
+ * Home: events, each holding its conversations (PRD 7.1: the agent's output is the home screen).
+ * Top: who to follow up with first at the latest ranked event, then open promises.
+ */
+export default function Events() {
+  const { events, conversations, refresh, status, load, online } = useStore();
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const ranking = useRef(new Set<string>());
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return conversations;
+  // The ranking agent runs by itself when an event's goal or conversations changed.
+  useEffect(() => {
+    const stale = events.filter((e) => e.rankingStale && !ranking.current.has(e.id)).slice(0, 2);
+    for (const e of stale) {
+      ranking.current.add(e.id);
+      api
+        .rank(e.id)
+        .then(() => refresh())
+        .catch(() => undefined);
+    }
+  }, [events, refresh]);
+
+  const q = query.trim().toLowerCase();
+  const matches = useMemo(() => {
+    if (!q) return [];
     return conversations.filter(
       (c) =>
         isShownAsAgreed(c) &&
-        [c.title, ...c.tags, ...(c.summary.kind === 'points' ? [...c.summary.who, ...c.summary.discussed, ...c.summary.followUp].map((p) => p.text) : [])]
+        [c.title, c.contact?.name, c.contact?.company, c.contact?.role, ...c.tags, ...(c.summary.kind === 'points' ? [...c.summary.who, ...c.summary.discussed, ...c.summary.followUp].map((p) => p.text) : [])]
           .join(' ')
           .toLowerCase()
           .includes(q),
     );
-  }, [conversations, query]);
+  }, [conversations, q]);
 
-  const sections = useMemo(() => {
-    const groups = new Map<string, Conversation[]>();
-    for (const c of filtered) {
-      const k = dayLabel(c.startedAt);
-      groups.set(k, [...(groups.get(k) ?? []), c]);
-    }
-    return [...groups];
-  }, [filtered]);
-
-  // Follow-ups from conversations that touch the user's industries / goals / topics.
-  const followUps = useMemo(() => {
-    if (query) return [];
-    return conversations
-      .filter((c): c is Agreed => isShownAsAgreed(c) && c.summary.kind === 'points')
-      .flatMap((c) => {
-        const m = matchesFor(profile, c.tags);
-        return m.length && c.summary.kind === 'points'
-          ? c.summary.followUp.map((p) => ({ c, p, match: m[0] }))
-          : [];
-      })
-      .slice(0, 3);
-  }, [conversations, profile, query]);
+  const upcoming = events.filter((e) => isUpcoming(e) && e.counts.agreed + e.counts.notRecorded === 0);
+  const past = events.filter((e) => !upcoming.includes(e));
+  const focus = past.find((e) => e.ranking && e.ranking.ranked.length > 0);
+  const openPromises = events.reduce((n, e) => n + e.openPromises, 0);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -72,7 +68,7 @@ export default function Conversations() {
       <Stack.Screen
         options={{
           headerSearchBarOptions: {
-            placeholder: 'Search people, topics, follow-ups',
+            placeholder: 'Search people, companies, topics',
             hideWhenScrolling: true,
             tintColor: color.accent,
             onChangeText: (e) => setQuery(e.nativeEvent.text),
@@ -89,70 +85,80 @@ export default function Conversations() {
       >
         <OfflineBanner visible={!online}>You are offline. New recordings wait on the phone and upload later.</OfflineBanner>
 
-        {status === 'loading' && conversations.length === 0 ? <ListSkeleton /> : null}
+        {status === 'loading' && events.length === 0 ? <ListSkeleton /> : null}
         {status === 'unconfigured' ? (
           <ErrorState title="Server not set" body="Set EXPO_PUBLIC_API_URL in client/.env to the NetBadge server address, then restart the app." onRetry={load} />
         ) : null}
-        {status === 'error' && conversations.length === 0 ? (
-          <ErrorState body="We could not load your conversations. They are safe; check your connection." onRetry={load} />
-        ) : null}
+        {status === 'error' && events.length === 0 ? <ErrorState body="We could not load your events. They are safe; check your connection." onRetry={load} /> : null}
 
-        {status === 'ready' && followUps.length ? (
-          <View style={s.followCard}>
-            <View style={s.followHead}>
-              <T variant="label" color={color.onAccent}>
-                Follow-ups for you
-              </T>
-              <T variant="caption" color="rgba(244,242,238,0.7)">
-                Matches your goals
-              </T>
-            </View>
-            {followUps.map(({ c, p, match }, n) => (
-              <Pressable
-                key={`${c.id}-${p.t}`}
-                onPress={() => router.push(`/conversation/${c.id}`)}
-                android_ripple={{ color: 'rgba(244,242,238,0.12)' }}
-                accessibilityRole="button"
-                accessibilityLabel={`${p.text}. From ${c.title}. Matches ${match}`}
-                style={({ pressed }) => [s.followRow, n > 0 && s.followDivider, pressed && isIOS && { opacity: 0.7 }]}
-              >
-                <View style={{ flex: 1, gap: 4 }}>
-                  <T variant="body" color={color.onAccent}>
-                    {p.text}
-                  </T>
-                  <T variant="caption" color="rgba(244,242,238,0.7)">
-                    {c.title} · {match} · {offset(p.t)}
-                  </T>
+        {q ? (
+          matches.length ? (
+            <RowGroup>
+              {matches.map((c, i) => (
+                <View key={c.id}>
+                  {i > 0 ? <RowSep /> : null}
+                  <ConversationRow c={c} />
                 </View>
-                <ArrowUpRight size={18} strokeWidth={1.75} color={color.onAccent} />
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
+              ))}
+            </RowGroup>
+          ) : (
+            <EmptyState Icon={CalendarSearch} title="No results" body={`Nothing matches “${query}”. Try a name, company or topic.`} />
+          )
+        ) : status === 'ready' ? (
+          <>
+            {focus ? <FollowUpFirst e={focus} /> : null}
 
-        {status !== 'ready' && conversations.length === 0 ? null : sections.length === 0 ? (
-          <Empty query={query} />
-        ) : (
-          sections.map(([title, items]) => (
-            <Animated.View key={title} layout={LinearTransition.duration(220)} style={{ marginBottom: space.xl }}>
-              <T variant="meta" style={s.sectionHeader} accessibilityRole="header">
-                {title}
-              </T>
-              <View style={s.group}>
-                {items.map((c, i) => (
-                  <Animated.View key={c.id} entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} layout={LinearTransition.duration(220)}>
+            {openPromises ? (
+              <ListGroup>
+                <ListRow
+                  icon={<ListChecks size={22} strokeWidth={icon.stroke} color={color.ink} />}
+                  title={openPromises === 1 ? '1 promise to keep' : `${openPromises} promises to keep`}
+                  subtitle="Things you or the people you met said you would do"
+                  chevron
+                  onPress={() => router.push('/promises')}
+                />
+              </ListGroup>
+            ) : null}
+
+            {upcoming.length ? (
+              <Section title="Coming up">
+                {upcoming.map((e, i) => (
+                  <View key={e.id}>
                     {i > 0 ? <View style={s.sep} /> : null}
-                    <Row c={c} />
-                  </Animated.View>
+                    <EventRow e={e} />
+                  </View>
                 ))}
-              </View>
-            </Animated.View>
-          ))
-        )}
-        {sections.length ? (
-          <T variant="caption" style={s.hint}>
-            Swipe left on a conversation to delete it.
-          </T>
+              </Section>
+            ) : null}
+
+            {past.length ? (
+              <Section title="Your events">
+                {past.map((e, i) => (
+                  <View key={e.id}>
+                    {i > 0 ? <View style={s.sep} /> : null}
+                    <EventRow e={e} />
+                  </View>
+                ))}
+              </Section>
+            ) : (
+              <EmptyState
+                Icon={CalendarSearch}
+                title="No events yet"
+                body="Record a conversation and NetBadge groups it into the event you are at, then finds the event’s details for you."
+                action={{ label: 'Start a recording', onPress: () => router.push('/record') }}
+              />
+            )}
+
+            <ListGroup footer="NetBadge reads your calendar or the event link, prepares you, and ranks who to follow up with against your goal.">
+              <ListRow
+                icon={<CalendarPlus size={22} strokeWidth={icon.stroke} color={color.ink} />}
+                title="Plan an upcoming event"
+                subtitle="From your calendar or a Luma / Eventbrite link"
+                chevron
+                onPress={() => router.push('/event/find')}
+              />
+            </ListGroup>
+          </>
         ) : null}
       </ScrollView>
       <RecordButton />
@@ -160,7 +166,118 @@ export default function Conversations() {
   );
 }
 
-/** Primary action. Extended FAB on Android, floating pill on iOS: thumb-reachable, labelled. */
+/** PRD N4 on the home screen: the top of the latest ranking, with the reason and quote. */
+function FollowUpFirst({ e }: { e: EventSummary }) {
+  const { get } = useStore();
+  const top = e.ranking!.ranked.slice(0, 3);
+  return (
+    <Animated.View entering={FadeIn} style={s.focus}>
+      <Pressable onPress={() => router.push(`/event/${e.id}`)} style={s.focusHead} accessibilityRole="button" accessibilityLabel={`Follow up first, ${eventTitle(e)}`}>
+        <Sparkles size={16} strokeWidth={1.75} color={color.onAccent} />
+        <View style={{ flex: 1 }}>
+          <T variant="label" color={color.onAccent}>
+            Follow up first
+          </T>
+          <T variant="caption" color="rgba(244,242,238,0.72)" numberOfLines={1}>
+            {eventTitle(e)} · goal: {e.goal}
+          </T>
+        </View>
+        <ChevronRight size={18} strokeWidth={1.75} color={color.onAccent} />
+      </Pressable>
+      {top.map((r, n) => {
+        const c = get(r.conversationId);
+        const name = c && isShownAsAgreed(c) ? c.contact?.name || c.title : 'Conversation';
+        return (
+          <Pressable
+            key={r.conversationId}
+            onPress={() => router.push(`/conversation/${r.conversationId}`)}
+            android_ripple={{ color: 'rgba(244,242,238,0.12)' }}
+            accessibilityRole="button"
+            accessibilityLabel={`${n + 1}. ${name}. ${r.reason}`}
+            style={({ pressed }) => [s.focusRow, pressed && isIOS && { opacity: 0.7 }]}
+          >
+            <View style={s.rankDot}>
+              <T style={s.rankNum}>{n + 1}</T>
+            </View>
+            <View style={{ flex: 1, gap: 3 }}>
+              <T variant="label" color={color.onAccent} numberOfLines={1}>
+                {name}
+              </T>
+              <T variant="meta" color="rgba(244,242,238,0.86)" numberOfLines={2}>
+                {r.reason}
+              </T>
+              <T variant="caption" color="rgba(244,242,238,0.62)" numberOfLines={1}>
+                “{r.quote}” · {offset(r.t)}
+              </T>
+            </View>
+            <ArrowUpRight size={18} strokeWidth={1.75} color={color.onAccent} />
+          </Pressable>
+        );
+      })}
+    </Animated.View>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <Animated.View layout={LinearTransition.duration(220)} style={{ marginBottom: space.xl }}>
+      <T variant="meta" style={s.sectionHeader} accessibilityRole="header">
+        {title}
+      </T>
+      <View style={s.group}>{children}</View>
+    </Animated.View>
+  );
+}
+
+function EventRow({ e }: { e: EventSummary }) {
+  const tile = dateTile(e.startsAt);
+  const n = e.counts.agreed + e.counts.notRecorded;
+  const meta = [e.venue || e.city, n ? `${n} conversation${n > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
+  return (
+    <Pressable
+      onPress={() => router.push(`/event/${e.id}`)}
+      android_ripple={{ color: 'rgba(21,26,33,0.06)' }}
+      accessibilityRole="button"
+      accessibilityLabel={`${eventTitle(e)}. ${meta}`}
+      style={({ pressed }) => [s.row, pressed && isIOS && { backgroundColor: color.chip }]}
+    >
+      <View style={s.tile}>
+        <T style={s.tileMonth}>{tile.month}</T>
+        <T style={s.tileDay}>{tile.day}</T>
+      </View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <T variant="body" style={s.title} numberOfLines={2}>
+          {eventTitle(e)}
+        </T>
+        {meta ? (
+          <T variant="meta" numberOfLines={1}>
+            {meta}
+          </T>
+        ) : null}
+        {e.top ? (
+          <T variant="caption" numberOfLines={1}>
+            Follow up first: {e.top.title}
+          </T>
+        ) : e.source === 'auto' ? (
+          <T variant="caption" color={color.accent}>
+            Tap to find this event’s details
+          </T>
+        ) : e.brief?.theme ? (
+          <T variant="caption" numberOfLines={1}>
+            {e.brief.theme}
+          </T>
+        ) : null}
+        <View style={s.pills}>
+          {e.goal ? <Pill label={e.goal} strong /> : null}
+          {e.openPromises ? <Pill label={`${e.openPromises} promise${e.openPromises > 1 ? 's' : ''}`} /> : null}
+        </View>
+      </View>
+      <ChevronRight size={18} strokeWidth={1.5} color={color.slate} style={{ alignSelf: 'center' }} />
+    </Pressable>
+  );
+}
+
+/** Primary action. Floating labelled pill, thumb-reachable. */
 function RecordButton() {
   return (
     <View pointerEvents="box-none" style={s.fabWrap}>
@@ -184,123 +301,6 @@ function RecordButton() {
   );
 }
 
-function Row({ c }: { c: Conversation }) {
-  const { remove } = useStore();
-  const { profile } = useProfile();
-  const agreed = isShownAsAgreed(c);
-
-  const content = agreed ? (
-    <Pressable
-      onPress={() => router.push(`/conversation/${c.id}`)}
-      android_ripple={RIPPLE}
-      accessibilityRole="button"
-      accessibilityLabel={`${c.title}, ${clock(c.startedAt)}`}
-      style={({ pressed }) => [s.row, pressed && isIOS && { backgroundColor: color.chip }]}
-    >
-      <Monogram text={c.title} />
-      <View style={s.main}>
-        <View style={s.titleRow}>
-          <T variant="body" style={s.title} numberOfLines={1}>
-            {c.title}
-          </T>
-          <T variant="caption" style={s.time}>
-            {clock(c.startedAt)}
-          </T>
-        </View>
-        <T variant="meta" numberOfLines={1}>
-          {c.summary.kind === 'insufficient'
-            ? 'Not enough to summarise'
-            : c.summary.discussed[0]?.text ?? c.summary.who[0]?.text ?? minutes(c.durationSec)}
-        </T>
-        <Tags c={c} matches={matchesFor(profile, c.tags)} />
-      </View>
-    </Pressable>
-  ) : (
-    // FR9: time and reason only. Nothing to open.
-    <View style={s.row} accessible accessibilityLabel={`Not recorded, ${clock(c.startedAt)}, ${notRecordedReason(c)}`}>
-      <View style={[s.tile, { backgroundColor: color.chip }]}>
-        <CircleSlash size={20} strokeWidth={1.75} color={color.slate} />
-      </View>
-      <View style={s.main}>
-        <View style={s.titleRow}>
-          <T variant="body" style={[s.title, { color: color.secondary }]}>
-            Not recorded
-          </T>
-          <T variant="caption" style={s.time}>
-            {clock(c.startedAt)}
-          </T>
-        </View>
-        <T variant="meta">{notRecordedReason(c)}</T>
-      </View>
-    </View>
-  );
-
-  return (
-    <ReanimatedSwipeable
-      friction={1.6}
-      rightThreshold={56}
-      overshootRight={false}
-      renderRightActions={(_p, _t, methods) => (
-        <Pressable
-          onPress={() => {
-            haptic.impact();
-            methods.close();
-            remove(c.id);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Delete conversation"
-          style={s.swipeAction}
-        >
-          <Trash2 size={20} strokeWidth={1.75} color={color.onAccent} />
-          <T variant="caption" color={color.onAccent} style={{ fontFamily: font.bodyMedium }}>
-            Delete
-          </T>
-        </Pressable>
-      )}
-    >
-      <View style={{ backgroundColor: color.surface }}>{content}</View>
-    </ReanimatedSwipeable>
-  );
-}
-
-function Tags({ c, matches }: { c: Agreed; matches: string[] }) {
-  if (!c.tags.length) return null;
-  const ordered = [...matches, ...c.tags.filter((t) => !matches.includes(t))].slice(0, 3);
-  return (
-    <View style={s.tags}>
-      {ordered.map((t) => (
-        <Pill key={t} label={t} strong={matches.includes(t)} />
-      ))}
-    </View>
-  );
-}
-
-function Monogram({ text }: { text: string }) {
-  const letters = text
-    .split(/[\s,]+/)
-    .filter((w) => /^[A-Za-z]/.test(w))
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join('');
-  return (
-    <View style={s.tile}>
-      <T style={s.tileText}>{letters || '·'}</T>
-    </View>
-  );
-}
-
-function Empty({ query }: { query: string }) {
-  return query ? (
-    <EmptyState Icon={SearchX} title="No results" body={`Nothing matches “${query}”. Try a name, topic or follow-up.`} />
-  ) : (
-    <EmptyState
-      Icon={MessageSquare}
-      title="No conversations yet"
-      body="Press the badge button, or tap Record. Only conversations everyone agreed to appear here."
-      action={{ label: 'Start a recording', onPress: () => router.push('/record') }}
-    />
-  );
-}
 
 const s = StyleSheet.create({
   content: { paddingHorizontal: layout.screenPaddingX, paddingTop: space.sm, paddingBottom: 56 + space.xxxl + space.lg },
@@ -322,34 +322,25 @@ const s = StyleSheet.create({
     elevation: 4,
   },
   fabDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: color.onAccent },
-  followCard: { backgroundColor: color.accent, borderRadius: radius.sheet, padding: space.lg, marginBottom: space.xl, gap: space.xs },
-  followHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: space.xs },
-  followRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md },
-  followDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(244,242,238,0.2)' },
+  focus: { backgroundColor: color.accent, borderRadius: radius.sheet, padding: space.lg, marginBottom: space.xl, gap: space.xs },
+  focusHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingBottom: space.sm },
+  focusRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.md,
+    paddingVertical: space.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(244,242,238,0.2)',
+  },
+  rankDot: { width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(244,242,238,0.16)', alignItems: 'center', justifyContent: 'center' },
+  rankNum: { fontFamily: font.display, fontSize: 13, lineHeight: 16, color: color.onAccent },
   sectionHeader: { marginLeft: space.xs, marginBottom: space.sm, textTransform: 'uppercase', fontSize: 12, letterSpacing: 0.4 },
-  group: {
-    backgroundColor: color.surface,
-    borderRadius: radius.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.borderSubtle,
-    overflow: 'hidden',
-  },
-  sep: { height: StyleSheet.hairlineWidth, backgroundColor: color.borderSubtle, marginLeft: 72 },
+  group: { backgroundColor: color.surface, borderRadius: radius.card, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle, overflow: 'hidden' },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: color.borderSubtle, marginLeft: 76 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md + 2 },
-  tile: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: 'rgba(31,59,92,0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tileText: { fontFamily: font.display, fontSize: 15, lineHeight: 18, color: color.accent, letterSpacing: 0.3 },
-  main: { flex: 1, gap: 3 },
-  titleRow: { flexDirection: 'row', alignItems: 'baseline', gap: space.sm },
-  title: { flex: 1, fontFamily: font.bodyMedium, fontSize: 16 },
-  time: { fontVariant: ['tabular-nums'] },
-  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
-  swipeAction: { width: 84, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  hint: { textAlign: 'center', marginTop: -space.sm },
+  tile: { width: 46, height: 50, borderRadius: 12, backgroundColor: 'rgba(31,59,92,0.08)', alignItems: 'center', justifyContent: 'center' },
+  tileMonth: { fontFamily: font.bodyMedium, fontSize: 10, lineHeight: 12, letterSpacing: 0.6, color: color.accent },
+  tileDay: { fontFamily: font.display, fontSize: 20, lineHeight: 24, color: color.accent },
+  title: { fontFamily: font.bodyMedium, fontSize: 16 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
 });

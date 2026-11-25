@@ -54,7 +54,7 @@ async function record(token: string, n: number, startedAt = Date.now()) {
 }
 
 beforeAll(async () => {
-  await prisma.event.deleteMany();
+  await prisma.log.deleteMany();
   await prisma.user.deleteMany();
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', wav]);
   audio = readFileSync(wav);
@@ -86,7 +86,7 @@ describe('pipeline (badge upload -> consent -> transcript -> summary)', () => {
       expect(agreed.transcript.some((s: { t: number }) => s.t === p.t)).toBe(true);
     }
     const declined = await get(d.conversationId!);
-    expect(Object.keys(declined).sort()).toEqual(['decision', 'id', 'reason', 'startedAt']);
+    expect(Object.keys(declined).sort()).toEqual(['decision', 'eventId', 'id', 'reason', 'startedAt']);
     expect(declined.reason).toBe('Someone said no');
     expect((await get(c.conversationId!)).reason).toBe('No clear yes from everyone');
 
@@ -167,13 +167,13 @@ describe('delete, ratings, events (FR19, FR22)', () => {
     const { conversationId } = await record(u.token, 0);
     const c = (await app.inject({ method: 'GET', url: `/v1/conversations/${conversationId}`, headers: as(u.token) })).json();
     expect((await app.inject({ method: 'POST', url: `/v1/conversations/${c.id}/ratings`, headers: as(u.token), payload: { target: 'summary', score: 5 } })).statusCode).toBe(204);
-    expect((await app.inject({ method: 'POST', url: '/v1/events', headers: as(u.token), payload: { kind: 'badge_transfer', data: { bytes: 1234, ms: 900 } } })).statusCode).toBe(204);
-    expect((await app.inject({ method: 'POST', url: '/v1/events', headers: as(u.token), payload: { kind: 'transcript_text', data: {} } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/v1/logs', headers: as(u.token), payload: { kind: 'badge_transfer', data: { bytes: 1234, ms: 900 } } })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'POST', url: '/v1/logs', headers: as(u.token), payload: { kind: 'transcript_text', data: {} } })).statusCode).toBe(400);
     expect((await app.inject({ method: 'DELETE', url: `/v1/conversations/${c.id}`, headers: as(u.token) })).statusCode).toBe(204);
     expect((await app.inject({ method: 'GET', url: `/v1/conversations/${c.id}`, headers: as(u.token) })).statusCode).toBe(404);
     expect(await prisma.conversation.count({ where: { id: c.id } })).toBe(0);
 
-    const events = await prisma.event.findMany({ where: { userId: u.userId } });
+    const events = await prisma.log.findMany({ where: { userId: u.userId } });
     expect(events.map((e) => e.kind).sort()).toEqual(['audio_deleted', 'badge_transfer', 'consent_decision', 'conversation_deleted', 'rating', 'summary_ready', 'upload_received']);
     const dump = JSON.stringify(events);
     for (const word of ['payments', 'Casablanca', 'incubator', 'fine', c.title]) expect(dump).not.toContain(word);

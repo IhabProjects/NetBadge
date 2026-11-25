@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { buildApp } from './app.js';
+import { backfillEvents } from './agents/library.js';
 import { resumePending, sweepStale } from './pipeline/run.js';
 import { makeLlm } from './providers/llm.js';
 import { makeStt } from './providers/stt.js';
@@ -11,6 +12,8 @@ await app.listen({ port: config.PORT, host: config.HOST });
 app.log.info({ stt: deps.stt.name, llm: deps.llm.name }, 'NetBadge API ready');
 
 const resumed = await resumePending(deps);
+const backfilled = await backfillEvents();
+if (backfilled) app.log.info({ backfilled }, 'conversations grouped into events');
 if (resumed) app.log.info({ resumed }, 'resumed unfinished recordings');
 
 // NFR12 safety net, every 5 minutes.

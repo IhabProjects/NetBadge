@@ -57,6 +57,18 @@
         {
           "microphonePermission": "NetBadge records conversations with the phone microphone when you do not have the badge. Everyone hears the announcement first."
         }
+      ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "NetBadge matches your recordings to the events in your calendar, so you never type event details. Only the event you pick leaves the phone."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "NetBadge uses your city to find networking events near you. Your exact position never leaves the phone."
+        }
       ]
     ],
     "experiments": {

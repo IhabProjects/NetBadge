@@ -21,7 +21,7 @@ export type ConsentEvidence = { speaker: string; quote: string; saidYes: boolean
 type Base = { id: string; startedAt: number };
 
 /** FR9: a declined/unclear conversation keeps time + reason only. No audio, text or name. */
-export type NotRecorded = Base & { decision: 'declined' | 'unclear'; reason: string };
+export type NotRecorded = Base & { decision: 'declined' | 'unclear'; reason: string; eventId: string | null };
 
 export type Agreed = Base & {
   decision: 'agreed';
@@ -34,7 +34,80 @@ export type Agreed = Base & {
   transcript: Segment[];
   /** Industry / goal / topic tags the agent extracted. Matched against the user's profile. */
   tags: string[];
+  eventId: string | null;
+  /** Contact card agent: every item cites the transcript. null until built. */
+  contact: Contact | null;
 };
+
+/** A grounded item: plain text + the exact words it rests on + where they were said. */
+export type Cited = { text: string; quote: string; t: number };
+export type PromiseItem = Cited & { by: 'me' | 'them'; due: string; done: boolean };
+export type Contact = {
+  me: string;
+  name: string;
+  role: string;
+  company: string;
+  needs: Cited[];
+  offers: Cited[];
+  promises: PromiseItem[];
+  email: string;
+  linkedin: string;
+  phone: string;
+};
+
+export type Channel = 'linkedin' | 'email' | 'whatsapp';
+export type Draft = { channel: Channel; language: 'en' | 'fr'; subject: string; text: string; detailQuote: string; t: number; at: number };
+
+export type Brief = {
+  theme: string;
+  summary: string;
+  organizers: string[];
+  speakers: string[];
+  topics: string[];
+  audience: string;
+  sources: { title: string; url: string }[];
+};
+export type Prep = { pitch: string; lookFor: string[]; openers: string[]; questions: string[]; at: number };
+export type Ranked = { conversationId: string; score: number; reason: string; quote: string; t: number };
+export type Ranking = { goal: string; key: string; at: number; ranked: Ranked[]; notEnough: string[]; by: 'model' | 'none' };
+
+export type EventSource = 'auto' | 'calendar' | 'web' | 'manual';
+export type EventSummary = {
+  id: string;
+  title: string;
+  startsAt: number;
+  endsAt: number;
+  venue: string | null;
+  city: string | null;
+  url: string | null;
+  source: EventSource;
+  goal: string | null;
+  brief: Brief | null;
+  ranking: Ranking | null;
+  rankingStale: boolean;
+  counts: { agreed: number; notRecorded: number };
+  top: { conversationId: string; title: string; reason: string } | null;
+  openPromises: number;
+};
+export type EventDetail = Omit<EventSummary, 'top' | 'openPromises'> & { prep: Prep | null; conversations: Conversation[] };
+
+export type EventCandidate = {
+  title: string;
+  startsAt: number;
+  endsAt: number;
+  venue: string;
+  city: string;
+  url: string;
+  suggestedGoal: string;
+  confidence: 'high' | 'medium' | 'low';
+  brief: Brief;
+};
+
+export type DiscoveredEvent = EventCandidate & { imageUrl: string; organizer: string };
+
+export type PromiseRow = PromiseItem & { conversationId: string; index: number; title: string; who: string; eventId: string | null; eventTitle: string; startedAt: number };
+export type Citation = { conversationId: string; quote: string; t: number; title: string };
+export type Answer = { answer: string; citations: Citation[]; steps: string[] };
 
 export type Conversation = NotRecorded | Agreed;
 

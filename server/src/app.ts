@@ -11,8 +11,12 @@ import { decryptJson, newToken, sha256 } from './lib/crypto.js';
 import { parseLinkedInText, pdfText } from './lib/linkedin.js';
 import { GOALS, INDUSTRIES, TOPICS } from './lib/vocab.js';
 import { deleteAudio, storeAudio, withAudioBuffer } from './pipeline/audio.js';
-import { CONSENT_WINDOW_SEC, liveConsent } from './pipeline/consent.js';
+import { CONSENT_WINDOW_SEC, liveConsent, quickConsent } from './pipeline/consent.js';
 import { processRecording, type Deps } from './pipeline/run.js';
+import { agenticRoutes } from './routes/agentic.js';
+import { toWire } from './wire.js';
+
+export { toWire };
 import type { Agreed, Conversation, Payload } from './types.js';
 
 declare module 'fastify' {
@@ -22,28 +26,6 @@ declare module 'fastify' {
 }
 
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
-
-/** Wire shape (client/src/data/types.ts). FR9: not-agreed rows expose time + reason only. */
-export function toWire(c: Row): Conversation | null {
-  const startedAt = c.startedAt.getTime();
-  if (c.decision !== 'agreed') return { id: c.id, startedAt, decision: c.decision, reason: c.reason ?? '' };
-  if (!c.payload) return null;
-  const p = decryptJson<Payload>(c.payload);
-  if (!p.transcript || !p.summary) return null;
-  const a: Agreed = {
-    id: c.id,
-    startedAt,
-    decision: 'agreed',
-    title: p.title ?? 'Conversation',
-    durationSec: p.durationSec ?? 0,
-    consent: p.consent,
-    agreementQuote: p.agreementQuote,
-    summary: p.summary,
-    transcript: p.transcript,
-    tags: p.tags ?? [],
-  };
-  return a;
-}
 
 const pick = (allowed: readonly string[], max: number) =>
   z
@@ -125,6 +107,8 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
       return parseLinkedInText(text);
     });
 
+    agenticRoutes(r, deps);
+
     // ---------- Live consent preview (phone recording only) ----------
     /**
      * multipart `audio`: the phone recording so far (first ~40 s). Transcribed with speaker labels and
@@ -133,23 +117,32 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
      */
     const liveBusy = new Set<string>();
     r.post('/v1/live/consent', async (req, reply) => {
-      if (liveBusy.has(req.userId)) return reply.code(429).send({ error: 'busy' });
+      const q = req.query as { seq?: string; mode?: string; skip?: string };
+      const mode = q.mode === 'fast' ? 'fast' : 'voices';
+      // Seconds of audio to skip (the announcement): less audio, faster answer.
+      const skip = Math.min(20, Math.max(0, Number(q.skip ?? 0) || 0));
+      const key = `${req.userId}:${mode}`;
+      if (liveBusy.has(key)) return reply.code(429).send({ error: 'busy' });
       const file = await req.file();
       if (!file) return reply.code(400).send({ error: 'audio_required' });
       const data = await file.toBuffer();
-      if (data.length < 2000) return { voices: [], decision: 'unclear', reason: null, basis: 'no_speech' };
-      liveBusy.add(req.userId);
+      if (data.length < 2000) return mode === 'fast' ? { said: 'none', quote: '' } : { voices: [], decision: 'unclear', reason: null, basis: 'no_speech' };
+      liveBusy.add(key);
       try {
-        const seq = Number((req.query as { seq?: string }).seq ?? 0) || 0;
-        const segments = await withAudioBuffer(data, CONSENT_WINDOW_SEC + 5, (f) =>
-          deps.stt.transcribe(f, { recordingId: `live-${req.userId}`, seq, purpose: 'consent' }),
-        );
-        return liveConsent(segments);
+        const window = Math.max(5, CONSENT_WINDOW_SEC + 5 - skip);
+        if (mode === 'fast') {
+          // Words only (~1-2 s): shows a yes or a no as soon as it is said. Voices come from the slower call.
+          const text = await withAudioBuffer(data, window, async (f) => (deps.stt.quick ? deps.stt.quick(f) : (await deps.stt.transcribe(f, { recordingId: `live-${req.userId}`, seq: 0, purpose: 'consent' })).map((x) => x.text).join(' ')), skip);
+          return quickConsent(text);
+        }
+        const seq = Number(q.seq ?? 0) || 0;
+        const segments = await withAudioBuffer(data, window, (f) => deps.stt.transcribe(f, { recordingId: `live-${req.userId}`, seq, purpose: 'consent' }), skip);
+        return liveConsent(segments.map((x) => ({ ...x, t: x.t + skip })));
       } catch (e) {
         req.log.warn({ err: (e as Error).message }, 'live consent failed');
         return reply.code(502).send({ error: 'stt_failed' });
       } finally {
-        liveBusy.delete(req.userId);
+        liveBusy.delete(key);
       }
     });
 
@@ -270,7 +263,7 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
     });
 
     /** FR22 client-side events (transfer stats, declines on the badge). Numbers and codes only. */
-    r.post('/v1/events', async (req, reply) => {
+    r.post('/v1/logs', async (req, reply) => {
       const body = z
         .object({
           kind: z.enum(CLIENT_EVENTS),
