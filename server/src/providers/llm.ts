@@ -11,7 +11,7 @@ import { z } from 'zod/v4';
 import { config } from '../config.js';
 import { spend } from '../lib/budget.js';
 import { ANNOUNCEMENT, TAGS } from '../lib/vocab.js';
-import { consentWindow, type ConsentSuggestion } from '../pipeline/consent.js';
+import { consentFocus, type ConsentSuggestion } from '../pipeline/consent.js';
 import { rulesDraft, usable, type SummaryDraft } from '../pipeline/summary.js';
 import type { Segment } from '../types.js';
 
@@ -56,8 +56,8 @@ At the start of the recording a device says: "${ANNOUNCEMENT}"
 You get the speech heard in the first 30 seconds after that announcement, one line per segment with a speaker label.
 
 Decide:
-- "declined" if any speaker refuses, hesitates toward no, or takes back an earlier yes. One no outweighs every yes.
-- "agreed" only if at least two different speakers are heard and every one of them clearly says yes or an equivalent.
+- "declined" if any speaker refuses, or takes back an earlier yes. One no outweighs every yes. Ordinary talk that happens to contain "no" or "not" is not a refusal.
+- "agreed" if at least two different speakers each clearly say yes or an equivalent. This is usually a two-person conversation: a short noise or fragment under another label does not block agreement.
 - "unclear" in every other case: one voice only, silence, noise, someone does not answer, or you are in doubt.
 
 For every speaker label in the input, give the exact words they used (copied character for character from their own line) and their stance.
@@ -122,7 +122,8 @@ export class ModelLlm implements Llm {
   ) {}
 
   async suggestConsent(segments: Segment[]): Promise<ConsentSuggestion | null> {
-    const heard = consentWindow(segments);
+    // Only what was said up to the moment two voices agreed: later talk is not about consent.
+    const heard = consentFocus(segments);
     if (heard.length === 0) return null;
     return askModel(this.name, this.model, 'medium', { system: CONSENT_SYSTEM, user: lines(heard), schema: ConsentSchema, name: 'consent', maxTokens: 4000 });
   }

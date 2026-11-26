@@ -1,21 +1,21 @@
 /**
- * FR7 consent decision. The rule: "agreed" only when at least two speakers are heard
- * and every speaker heard says yes or an equivalent. Zero false "agreed" is the gate (C3).
+ * FR7 consent decision, built for the normal case: a two-person conversation.
+ * "agreed" as soon as two different voices have each said their own clear yes (and nobody is left
+ * doubting). Zero false "agreed" is the gate (C3).
  *
  * The language model only suggests. Code decides:
- *   - any refusal heard (lexicon, or a model "declined" whose quote is real) -> declined
- *   - fewer than two speakers -> unclear
- *   - every speaker needs their own yes: a quote found word for word in *their own* words,
- *     which also matches the yes lexicon -> otherwise unclear
- *   - with a model present, "agreed" also needs the model to say agreed (AND, never OR)
+ *   - a refusal heard while people answer (a plain "no" or "don't record me"), or a real take-back
+ *     later in the window -> declined. Ordinary negations in small talk or noise are not refusals.
+ *   - fewer than two voices -> unclear
+ *   - each yes must be that voice's own; with a model, the model must cite a real yes for that voice
+ *     (word for word in their own words, matching the yes lexicon) -> otherwise unclear
+ *   - noise and speech-to-text hallucinations ("Thank you.", "[music]") are not voices
  * Doubt always resolves to unclear.
  */
 import { ANNOUNCEMENT, REASONS } from '../lib/vocab.js';
 import type { ConsentEvidence, Segment } from '../types.js';
 
 export const CONSENT_WINDOW_SEC = 30;
-/** A voice label with this many words or fewer is treated as a fragment, not a third person. */
-export const FRAGMENT_WORDS = 3;
 
 export type Decision = 'agreed' | 'declined' | 'unclear';
 
@@ -82,30 +82,78 @@ export function isAnnouncement(seg: Segment): boolean {
 
 const hasWords = (s: string) => /[a-z]{2,}/i.test(s.replace(/\[[^\]]*\]/g, ''));
 
-/** Phrases that contain "no"/"don't" but mean yes. Removed before the refusal check. */
-const SAFE = [/\bno problem\b/g, /\bno worries\b/g, /\bnot a problem\b/g, /\bno issues?\b/g, /\b(i )?(don'?t|do not) mind\b/g, /\bwhy not\b/g];
+/**
+ * Speech-to-text invents these on noise, music or silence. They are never anyone's answer, and
+ * counting them as a voice made noisy rooms look like a third person.
+ */
+const HALLUCINATION = /^(thank you( (so much|very much))?|thanks( for watching)?|thanks for watching!?|you|bye( bye)?|okay bye|please subscribe.*|subtitles? (by|from).*|transcribed by.*|amara\.org.*|www\..*|\.+|♪.*)$/;
+const isNoise = (text: string) => {
+  const n = norm(text).replace(/[.,!?;:"]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return !n || HALLUCINATION.test(n) || /^\[[^\]]*\]$/.test(norm(text));
+};
 
-const REFUSAL =
-  // Deliberately broad: any negation reads as a possible refusal. A wrong "declined" only loses a recording.
-  /\b(no|nope|nah|not|never|don'?t|do not|didn'?t|won'?t|can'?t|cannot|wouldn'?t|shouldn'?t|rather|prefer|stop|delete|refuse|without recording|turn it off|switch it off|wait)\b/;
-
-const YES =
-  /\b(yes|yeah|yea|yep|yup|sure|of course|fine|ok|okay|alright|all right|go ahead|go for it|no problem|no worries|absolutely|agreed|i agree|please do|sounds good|happy to|by all means|(i )?(don'?t|do not) mind|why not|certainly|definitely)\b/;
-
-export function isRefusal(text: string): boolean {
+/** Phrases that contain "no"/"not"/"don't" but mean yes. Removed before any refusal or hedge check. */
+const SAFE = [/\bno problem\b/g, /\bno worries\b/g, /\bnot a problem\b/g, /\bno issues?\b/g, /\b(i )?(don'?t|do not) mind\b/g, /\bwhy not\b/g, /\bno objection\b/g, /\bnot at all\b/g];
+const unsafe = (text: string) => {
   let n = norm(text);
   for (const s of SAFE) n = n.replace(s, ' ');
-  return REFUSAL.test(n);
+  return n;
+};
+
+/** A plain answer "no": "No.", "Nope", "Nah, not today", "No thanks". */
+const BARE_NO = /\b(no|nope|nah)\b/;
+const STARTS_NO = /^[^a-z]*(no|nope|nah)\b/;
+
+/**
+ * Refusals that mean "do not record me" wherever they appear in a sentence.
+ * Deliberately specific: "not", "can't", "wait" in ordinary talk ("I can't wait to hear about it")
+ * used to read as a refusal and threw away good recordings on any noise or small talk.
+ */
+const RECORDING_NO =
+  /\b((please )?(don'?t|do not|not) (record|be recorded|want (to be |this |it |that )?record\w*)|not (be )?recorded|no recording|without (a |the )?recording|stop (it|that|this|recording|the recording)|(turn|switch|shut) (it|that|this) off|delete (it|that|this|the recording)|i (don'?t|do not|didn'?t) (agree|consent)|i refuse|(i'?d|i would) rather (not|you did(n'?t| not))|rather not|prefer (not|you did(n'?t| not)|if you did(n'?t| not))|not comfortable|uncomfortable|(don'?t|do not) want (this|it|that|you to)|changed? my mind|on second thought)\b/;
+
+/** Answer-shaped refusals: count while people answer the question, not in later small talk. */
+const ANSWER_NO = /\b(not (ok|okay|fine|now|today|happy|really)|absolutely not|of course not|no way|actually,? no)\b/;
+/** A short take-back after agreement: "Actually no.", "Wait, no." (not "Actually no, it was March"). */
+const TAKE_BACK = /\b(actually|wait|hmm|um|uh),? no\b/;
+
+/** Words that make a sentence not a clear yes (they never make it a no on their own). */
+const HEDGE = /\b(not|never|wait|hold on|hang on|maybe|unless|i guess|not sure)\b|n'?t\b/;
+
+/** A doubt about the recording itself: blocks agreement until that voice says yes. */
+const DOUBT = /\b(wait|hold on|hang on|not sure|what is this|what'?s this|what for|why (are|is|do)|who(?: is|'?s) (it|this) for|record\w*\?)/;
+
+const YES =
+  /\b(yes|yeah|yea|yep|yup|sure|of course|fine|ok|okay|alright|all right|go ahead|go for it|no problem|no worries|absolutely|agreed|i agree|please do|sounds good|happy to|by all means|(i )?(don'?t|do not) mind|why not|certainly|definitely|no objection|that'?s good|good with me|fine (by|with) me)\b/;
+
+/** Any refusal heard from someone answering the question: a plain "no" or a recording refusal. */
+export function isRefusal(text: string): boolean {
+  const n = unsafe(text);
+  return BARE_NO.test(n) || RECORDING_NO.test(n) || ANSWER_NO.test(n);
 }
 
+/** A clear yes: a yes word and nothing that weakens it. */
 export function isYes(text: string): boolean {
-  return YES.test(norm(text)) && !isRefusal(text);
+  const n = unsafe(text);
+  return YES.test(norm(text)) && !BARE_NO.test(n) && !RECORDING_NO.test(n) && !ANSWER_NO.test(n) && !HEDGE.test(n);
 }
 
-/** Human speech in the consent window: announcement and noise removed. */
+/** Human speech in the consent window: announcement, STT hallucinations and noise removed. */
 export function consentWindow(segments: Segment[]): Segment[] {
-  return segments.filter((s) => s.t < CONSENT_WINDOW_SEC && !isAnnouncement(s) && hasWords(s.text));
+  return segments
+    .filter((s) => s.t < CONSENT_WINDOW_SEC && !isAnnouncement(s) && hasWords(s.text) && !isNoise(s.text))
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => a.s.t - b.s.t || a.i - b.i)
+    .map((x) => x.s);
 }
+
+/** Sentences: STT often puts "Yes. So anyway, I don't think..." in one segment. Each is read on its own. */
+const sentences = (text: string) =>
+  text
+    .split(/(?<=[.!?…])\s+|(?<=…)/)
+    .map((x) => x.trim())
+    .filter((x) => hasWords(x));
+const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
 
 function containsQuote(haystack: string, quote: string): boolean {
   const q = norm(quote);
@@ -117,54 +165,118 @@ function result(decision: Decision, quote: string, speakersHeard: number, basis:
   return { decision, reason, quote, evidence: decision === 'agreed' ? evidence : [], speakersHeard, basis };
 }
 
-export function decideConsent(segments: Segment[], suggestion: ConsentSuggestion | null): ConsentResult {
-  const heard = consentWindow(segments);
-  const speakers = [...new Set(heard.map((s) => s.speaker))];
-  const allText = heard.map((s) => s.text).join('\n');
+type Voice = { speaker: string; yes?: { quote: string; t: number }; no?: { quote: string; t: number }; doubt?: { quote: string; t: number }; last: { quote: string; t: number } };
 
-  // 1. Any refusal by anyone, at any point in the window, overrides every yes.
-  const refusal = heard.find((s) => isRefusal(s.text));
-  if (refusal) return result('declined', refusal.text, speakers.length, 'refusal_lexicon');
-  if (suggestion?.decision === 'declined' && containsQuote(allText, suggestion.quote)) {
-    return result('declined', suggestion.quote, speakers.length, 'model_refusal');
+/**
+ * Reads the window once, in time order, sentence by sentence, the way a person would:
+ *
+ * Before two voices have said yes, every voice is answering the question:
+ *   - a plain "no" (starting the sentence, a short answer, or after their own yes) or a recording
+ *     refusal -> declined. A "no" inside a long unrelated sentence is not an answer.
+ *   - a clear yes -> that voice agreed (with a model: only if the model cites a real yes for that voice).
+ *   - a doubt about the recording ("wait, what is this for?") -> that voice must still say yes.
+ * Once two different voices have each said yes (and no doubt is open), consent is reached: the
+ * two-person conversation has started and ordinary talk ("No, the market is...") no longer counts.
+ * Only a real take-back still counts: a recording refusal by anyone, or a plain "no" / doubt from a
+ * voice that had not spoken yet (a third person answering late).
+ */
+function analyse(segments: Segment[], suggestion: ConsentSuggestion | null) {
+  const heard = consentWindow(segments);
+  const voices = new Map<string, Voice>();
+  const yesVoices: string[] = [];
+  let agreedAt: { t: number; idx: number } | null = null;
+  let declined: { quote: string; basis: string } | null = null;
+  let seen = 0;
+  const preText: string[] = [];
+
+  const modelYes = (sp: string, sentence: string, ownText: string) => {
+    if (!suggestion) return true;
+    const cited = suggestion.speakers.find((x) => x.speaker === sp && x.stance === 'yes');
+    return !!cited && containsQuote(ownText, cited.quote) && isYes(cited.quote) && (containsQuote(sentence, cited.quote) || containsQuote(cited.quote, sentence) || isYes(sentence));
+  };
+
+  for (const seg of heard) {
+    const v = voices.get(seg.speaker) ?? { speaker: seg.speaker, last: { quote: seg.text, t: seg.t } };
+    voices.set(seg.speaker, v);
+    v.last = { quote: seg.text, t: seg.t };
+    const ownText = heard.filter((x) => x.speaker === seg.speaker).map((x) => x.text).join('\n');
+    for (const sentence of sentences(seg.text)) {
+      seen += 1;
+      const n = unsafe(sentence);
+      const plainNo = STARTS_NO.test(n) || (BARE_NO.test(n) && (words(sentence) <= 6 || !!v.yes));
+      const recNo = RECORDING_NO.test(n);
+      const answerNo = ANSWER_NO.test(n);
+      if (!agreedAt) {
+        preText.push(sentence);
+        if (plainNo || recNo || answerNo) {
+          v.no = { quote: sentence, t: seg.t };
+          declined = { quote: sentence, basis: 'refusal_lexicon' };
+          break;
+        }
+        if (isYes(sentence) && modelYes(seg.speaker, sentence, ownText)) {
+          if (!v.yes) {
+            v.yes = { quote: sentence, t: seg.t };
+            yesVoices.push(seg.speaker);
+          }
+          v.doubt = undefined;
+        } else if (DOUBT.test(n) && !v.yes) {
+          v.doubt = { quote: sentence, t: seg.t };
+        }
+        const open = [...voices.values()].some((x) => x.doubt && !x.yes);
+        if (yesVoices.length >= 2 && !open) agreedAt = { t: seg.t, idx: seen };
+      } else {
+        // After agreement: only a real take-back, or a late third voice answering no / doubting.
+        const takeBack = !!v.yes && TAKE_BACK.test(n) && words(sentence) <= 4;
+        if (recNo || takeBack || (!v.yes && (STARTS_NO.test(n) || answerNo) && words(sentence) <= 8)) {
+          v.no = { quote: sentence, t: seg.t };
+          declined = { quote: sentence, basis: 'take_back' };
+          break;
+        }
+        if (!v.yes && isYes(sentence) && modelYes(seg.speaker, sentence, ownText)) v.yes = { quote: sentence, t: seg.t };
+        else if (!v.yes && DOUBT.test(n)) v.doubt = { quote: sentence, t: seg.t };
+      }
+    }
+    if (declined) break;
+  }
+  return { heard, voices: [...voices.values()], yesVoices, agreedAt, declined, preText: preText.join('\n') };
+}
+
+export function decideConsent(segments: Segment[], suggestion: ConsentSuggestion | null): ConsentResult {
+  const a = analyse(segments, suggestion);
+  const n = new Set(a.heard.map((s) => s.speaker)).size;
+
+  // 1. A refusal heard while people were answering (or a real take-back) overrides every yes.
+  if (a.declined) return result('declined', a.declined.quote, n, a.declined.basis);
+  // The model may catch a refusal the lexicon missed, but only in what was said while answering.
+  if (suggestion?.decision === 'declined' && containsQuote(a.agreedAt ? a.preText : a.heard.map((s) => s.text).join('\n'), suggestion.quote)) {
+    return result('declined', suggestion.quote, n, 'model_refusal');
   }
 
   // 2. Silence, noise or a single voice is never agreement.
-  if (speakers.length < 2) return result('unclear', heard[0]?.text ?? '', speakers.length, speakers.length === 0 ? 'no_speech' : 'one_voice');
+  if (n < 2) return result('unclear', a.heard[0]?.text ?? '', n, n === 0 ? 'no_speech' : 'one_voice');
 
-  // 3. Two people is the normal case: two different voices, each with their own verifiable yes.
-  //    Any other voice label must be a fragment (<= 3 words: usually one person split in two by the
-  //    speaker detector, or a passer-by); a third person who actually spoke still needs their own yes.
-  const evidence: ConsentEvidence[] = [];
-  const missing: { sp: string; first: string; words: number }[] = [];
-  for (const sp of speakers) {
-    const own = heard.filter((s) => s.speaker === sp);
-    const ownText = own.map((s) => s.text).join('\n');
-    let quote: string | undefined;
-    if (suggestion) {
-      const cited = suggestion.speakers.find((x) => x.speaker === sp && x.stance === 'yes');
-      if (cited && containsQuote(ownText, cited.quote) && isYes(cited.quote)) quote = cited.quote;
-    } else {
-      quote = own.find((s) => isYes(s.text))?.text;
-    }
-    if (quote) evidence.push({ speaker: sp, quote, saidYes: true });
-    else missing.push({ sp, first: own[0]!.text, words: ownText.split(/\s+/).filter(Boolean).length });
-  }
-  const fragmentsOnly = missing.every((m) => m.words <= FRAGMENT_WORDS);
-  if (evidence.length < 2 || !fragmentsOnly) {
-    const m = missing.find((x) => x.words > FRAGMENT_WORDS) ?? missing[0];
-    return result('unclear', m?.first ?? heard[0]!.text, speakers.length, suggestion ? 'model_missing_yes' : 'missing_yes');
+  // 3. Two different voices, each with their own verifiable yes, and nobody left doubting.
+  const doubting = a.voices.find((v) => v.doubt && !v.yes);
+  if (!a.agreedAt || doubting) {
+    const m = doubting ?? a.voices.find((v) => !v.yes) ?? a.voices[0]!;
+    return result('unclear', m.doubt?.quote ?? m.last.quote, n, doubting ? 'doubt' : suggestion ? 'model_missing_yes' : 'missing_yes');
   }
 
-  // 4. With a model, agreed needs both the model and the code. The model may answer "unclear" only
-  //    because of a fragment label; it still had to confirm each yes above, so that case counts.
-  if (suggestion && suggestion.decision !== 'agreed' && missing.length === 0) return result('unclear', suggestion.quote, speakers.length, 'model_not_agreed');
-
+  const evidence: ConsentEvidence[] = a.voices.filter((v) => v.yes).map((v) => ({ speaker: v.speaker, quote: v.yes!.quote, saidYes: true }));
   // Agreement quote: the first yes heard in time order (usually the other person).
-  const firstYes = heard.find((s) => evidence.some((e) => e.speaker === s.speaker && containsQuote(s.text, e.quote)));
-  const agreementQuote = evidence.find((e) => e.speaker === firstYes?.speaker)?.quote ?? evidence[0]!.quote;
-  const basis = missing.length ? 'two_voices' : suggestion ? 'model_and_code' : 'code';
-  return result('agreed', agreementQuote, speakers.length, basis, evidence);
+  const agreementQuote = a.voices.find((v) => v.speaker === a.yesVoices[0])!.yes!.quote;
+  const basis = evidence.length < n ? 'two_voices' : suggestion ? 'model_and_code' : 'code';
+  return result('agreed', agreementQuote, n, basis, evidence);
+}
+
+/**
+ * What the model should read: the window up to the moment two voices agreed (plus nothing after).
+ * Later conversation is not about consent and only confuses it. The code still checks the rest.
+ */
+export function consentFocus(segments: Segment[]): Segment[] {
+  const a = analyse(segments, null);
+  if (!a.agreedAt) return a.heard;
+  return a.heard.filter((s) => s.t <= a.agreedAt!.t);
 }
 
 /** One voice in the live preview (phone recording only). */
@@ -175,16 +287,11 @@ export type LiveVoice = { speaker: string; stance: 'yes' | 'no' | 'none'; quote:
  * Display only. The decision that counts is decideConsent on the finished upload.
  */
 export function liveConsent(segments: Segment[]): { voices: LiveVoice[]; decision: Decision; reason: string | null; basis: string } {
-  const heard = consentWindow(segments);
-  const order = [...new Set(heard.map((s) => s.speaker))];
-  const voices = order.map((sp): LiveVoice => {
-    const own = heard.filter((s) => s.speaker === sp);
-    const no = own.find((s) => isRefusal(s.text));
-    if (no) return { speaker: sp, stance: 'no', quote: no.text, t: no.t };
-    const yes = own.find((s) => isYes(s.text));
-    if (yes) return { speaker: sp, stance: 'yes', quote: yes.text, t: yes.t };
-    const last = own[own.length - 1]!;
-    return { speaker: sp, stance: 'none', quote: last.text, t: last.t };
+  const a = analyse(segments, null);
+  const voices = a.voices.map((v): LiveVoice => {
+    if (v.no) return { speaker: v.speaker, stance: 'no', quote: v.no.quote, t: v.no.t };
+    if (v.yes) return { speaker: v.speaker, stance: 'yes', quote: v.yes.quote, t: v.yes.t };
+    return { speaker: v.speaker, stance: 'none', quote: v.last.quote, t: v.last.t };
   });
   const r = decideConsent(segments, null);
   return { voices, decision: r.decision, reason: r.reason, basis: r.basis };
@@ -196,8 +303,9 @@ export function quickConsent(text: string): { said: 'yes' | 'no' | 'none'; quote
     .split(/(?<=[.!?])\s+/)
     .map((p) => p.trim())
     .filter((p) => p && !isAnnouncement({ t: 0, speaker: 'Speaker A', text: p, confidence: null }));
-  const no = parts.find((p) => isRefusal(p));
+  // Plain text has no voices: only an answer-shaped "no" or a recording refusal is shown (still unconfirmed).
+  const no = parts.find((p) => !isNoise(p) && (STARTS_NO.test(unsafe(p)) || RECORDING_NO.test(unsafe(p)) || ANSWER_NO.test(unsafe(p)) || (BARE_NO.test(unsafe(p)) && words(p) <= 4)));
   if (no) return { said: 'no', quote: no, yesCount: 0 };
-  const yes = parts.filter((p) => isYes(p));
+  const yes = parts.filter((p) => !isNoise(p) && isYes(p));
   return yes.length ? { said: 'yes', quote: yes.join(' '), yesCount: yes.length } : { said: 'none', quote: '', yesCount: 0 };
 }

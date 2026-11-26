@@ -33,12 +33,13 @@ upload (encrypted, AES-256-GCM) -> ffmpeg first 30 s -> STT -> consent -> declin
 Stages persist; restart resumes. Sweep every 5 min: undecided after 1 h -> audio deleted, "Not recorded" (NFR12).
 
 ## FR7 consent (src/pipeline/consent.ts) — the model suggests, code decides
-- Any refusal word (broad lexicon, negations included) or a model "declined" with a real quote -> declined.
-- < 2 speakers (announcement and noise removed) -> unclear.
-- Each speaker needs their own yes: quote found word for word in their own words AND matching the yes lexicon.
-- With a model, agreed = model agreed AND code agreed. Bad model output / refusal / error -> code rules alone.
+- Read in time order, sentence by sentence. Agreed the moment 2 different voices each said a clear yes (no hedge: not/wait/maybe) and no voice is left doubting the recording ("wait, who is this for?").
+- While answering: a plain "no" (sentence start, short answer, or after own yes), a recording refusal ("don't record", "turn it off", "rather not", "not comfortable") or an answer-shaped no ("not today", "no way") -> declined. Negations inside small talk/noise ("I can't wait", "there's no coffee") are not refusals.
+- After agreement: ordinary talk is ignored. Only a take-back counts: a recording refusal by anyone, "actually no" (<= 4 words) by a yes-voice, or a late voice answering "no" -> declined.
+- Noise and STT hallucinations ("Thank you.", "Thanks for watching", "[music]") are dropped before counting voices. < 2 voices -> unclear.
+- With a model: the model sees only speech up to the agreement point (consentFocus); each yes must be cited by the model, word for word in that voice's own words, AND match the yes lexicon. Model "declined" counts only with a real quote from the answering part. Bad model output / error -> code rules alone.
 - Eval (rules): C1 100, C2 100, C3 0 false agreed, C4 100. C5 needs a judge validated by a teammate (not built).
-- Pool: server/evals/data/consent.jsonl (30 transcripts, team-editable). Add team-written ones and rerun, also with LLM_PROVIDER=openai.
+- Pool: server/evals/data/consent.jsonl (38 transcripts incl. noise/small-talk cases, team-editable). Add team-written ones and rerun, also with LLM_PROVIDER=openai.
 - Real audio (eval:audio): STT splits the announcement into fragments under a human label; fragments of >= 3 announcement words in the first 16 s are ignored, so "If anyone says no" is not a refusal.
 
 ## Summary (src/pipeline/summary.ts)

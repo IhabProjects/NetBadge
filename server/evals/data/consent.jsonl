@@ -30,3 +30,11 @@
 {"id":"3h","srdCase":3,"expected":"unclear","lines":[[12,"Speaker A","Yes."],[16,"Speaker B","[inaudible]"],[20,"Speaker A","Great."]]}
 {"id":"3i","srdCase":3,"expected":"unclear","lines":[[13,"Speaker B","Who are you recording for?"],[16,"Speaker A","It’s just for my notes."]]}
 {"id":"3j","srdCase":3,"expected":"unclear","note":"only noise","lines":[[9,"Speaker A","[music]"],[18,"Speaker B","[crowd noise]"]]}
+{"id":"1k","srdCase":1,"expected":"agreed","note":"noise: STT hallucination + crowd label","lines":[[10,"Speaker C","Thank you."],[11,"Speaker B","Yeah, go ahead."],[12,"Speaker D","[crowd noise]"],[13,"Speaker A","Yes."]]}
+{"id":"1l","srdCase":1,"expected":"agreed","note":"talk after both yeses has no/not in it","lines":[[11,"Speaker A","Yes, sure."],[12,"Speaker B","Okay, fine."],[15,"Speaker B","No, I can't wait to show you the demo. We're not live yet."]]}
+{"id":"1m","srdCase":1,"expected":"agreed","note":"yes and small talk in one segment","lines":[[11,"Speaker B","Yeah sure. So I don't know if you caught the keynote?"],[13,"Speaker A","Yes."]]}
+{"id":"1n","srdCase":1,"expected":"agreed","note":"passer-by sentence under a third label","lines":[[11,"Speaker A","Yes."],[12,"Speaker C","There is no coffee left at the bar over there."],[14,"Speaker B","Of course, yes."]]}
+{"id":"2k","srdCase":2,"expected":"declined","note":"take-back after agreement","lines":[[11,"Speaker A","Yes."],[12,"Speaker B","Sure."],[21,"Speaker B","Hmm, actually, can you stop recording?"]]}
+{"id":"2l","srdCase":2,"expected":"declined","note":"late third person answers no","lines":[[11,"Speaker A","Yes."],[12,"Speaker B","Sure."],[18,"Speaker C","No, not me please."]]}
+{"id":"3k","srdCase":3,"expected":"unclear","note":"third voice doubts the recording and never says yes","lines":[[11,"Speaker A","Yes."],[12,"Speaker C","Wait, who is this for?"],[13,"Speaker B","Yes."]]}
+{"id":"3l","srdCase":3,"expected":"unclear","note":"hedged yes","lines":[[11,"Speaker A","Yes."],[13,"Speaker B","Yeah, I'm not sure."]]}

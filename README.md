@@ -205,17 +205,17 @@ NetBadge uses AI in four places. In each one, the model's output is checked by d
 flowchart TD
     A["First 30 s of audio"] --> B["Speech-to-text with speaker labels"]
     B --> C["Remove the announcement<br/>(Badge label, 2+ markers, or a 3+ word<br/>fragment of the announcement before 16 s)"]
-    C --> D["Remove noise-only segments"]
-    D --> E{"Any refusal?<br/>(no, don't, rather not, stop,<br/>turn it off … negations included)"}
+    C --> D["Remove noise and speech-to-text<br/>hallucinations (Thank you., [music])"]
+    D --> E{"Refusal while answering, or a<br/>take-back after? (no, don't record,<br/>rather not, turn it off …;<br/>small-talk negations ignored)"}
     E -- yes --> DECL["DECLINED<br/>audio deleted"]
     E -- no --> F{"At least 2 different<br/>speakers heard?"}
     F -- no --> UNC["UNCLEAR<br/>audio deleted"]
     F -- yes --> G["Model suggestion<br/>(structured output:<br/>decision + per-speaker quote + stance)"]
-    G --> H{"For every speaker:<br/>their quote appears word for word<br/>in their own words AND<br/>matches the yes lexicon?"}
+    G --> H{"For each yes voice:<br/>their quote appears word for word<br/>in their own words AND<br/>matches the yes lexicon?"}
     H -- no --> UNC
-    H -- yes --> I{"Model said agreed too?"}
+    H -- yes --> I{"Two voices said yes and<br/>nobody doubts the recording?"}
     I -- no --> UNC
-    I -- yes --> AGR["AGREED<br/>continue processing"]
+    I -- yes --> AGR["AGREED<br/>continue processing<br/>(later small talk ignored)"]
     G -. "bad format, refusal, error" .-> J["Code rules alone<br/>(never more permissive)"]
     J --> H
 ```

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { decideConsent, isRefusal, isYes, type ConsentSuggestion } from '../src/pipeline/consent.js';
+import { consentFocus, decideConsent, isRefusal, isYes, type ConsentSuggestion } from '../src/pipeline/consent.js';
 import { consentCases } from '../evals/lib/data.js';
 import { ANNOUNCEMENT } from '../src/lib/vocab.js';
 import type { Segment } from '../src/types.js';
@@ -127,5 +127,55 @@ describe('announcement tail is not a refusal', () => {
   });
   it('a real "No." is still a refusal', () => {
     expect(decideConsent([seg(12, 'Speaker B', 'Yes.'), seg(13, 'Speaker C', 'No.')], null).decision).toBe('declined');
+  });
+});
+
+describe('noise and small talk do not break consent (two-person focus)', () => {
+  const seg = (t: number, speaker: string, text: string) => ({ t, speaker, text, confidence: 0.9 });
+  it('conversation after both yeses is ignored, even with "no" and "not" in it', () => {
+    const r = decideConsent(
+      [seg(11, 'Speaker A', 'Yes, go ahead.'), seg(12, 'Speaker B', 'Sure.'), seg(14, 'Speaker B', "No, I can't wait to tell you about it. We're not raising yet."), seg(18, 'Speaker A', 'No way, that is great.')],
+      null,
+    );
+    expect(r.decision).toBe('agreed');
+  });
+  it('yes and the start of the conversation in one segment still counts', () => {
+    const r = decideConsent([seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker B', "Yeah sure. So I don't know if you saw the keynote?")], null);
+    expect(r.decision).toBe('agreed');
+  });
+  it('speech-to-text hallucinations on noise are not voices', () => {
+    const r = decideConsent([seg(10, 'Speaker C', 'Thank you.'), seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker B', 'Okay, sure.'), seg(13, 'Speaker D', '[crowd noise]'), seg(15, 'Speaker E', 'Thanks for watching!')], null);
+    expect(r.decision).toBe('agreed');
+    expect(r.speakersHeard).toBe(2);
+  });
+  it('a crowd voice talking about something else does not block agreement', () => {
+    const r = decideConsent([seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker C', 'There is no coffee left at the bar over there.'), seg(13, 'Speaker B', 'Yes, fine.')], null);
+    expect(r.decision).toBe('agreed');
+  });
+  it('a take-back after agreement still deletes', () => {
+    const r = decideConsent([seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker B', 'Sure.'), seg(20, 'Speaker B', 'Actually, please do not record this.')], null);
+    expect(r.decision).toBe('declined');
+  });
+  it('a late third person answering no still deletes', () => {
+    const r = decideConsent([seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker B', 'Sure.'), seg(20, 'Speaker C', 'No, not me.')], null);
+    expect(r.decision).toBe('declined');
+  });
+  it('a hedged yes is not a yes', () => {
+    expect(isYes("Yeah, I'm not sure.")).toBe(false);
+    expect(isYes('Okay, wait.')).toBe(false);
+    expect(decideConsent([seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker B', 'Hmm, maybe.')], null).decision).toBe('unclear');
+  });
+  it('a doubt about the recording blocks agreement until that voice says yes', () => {
+    const segs = [seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker C', 'Wait, who is this for?'), seg(13, 'Speaker B', 'Yes.')];
+    expect(decideConsent(segs, null).decision).toBe('unclear');
+    expect(decideConsent([...segs, seg(16, 'Speaker C', 'Oh okay, yes.')], null).decision).toBe('agreed');
+  });
+  it('small talk negation before the answer is not a refusal', () => {
+    const r = decideConsent([seg(9, 'Speaker B', "Oh I didn't know it records."), seg(11, 'Speaker B', 'Yeah, go ahead.'), seg(12, 'Speaker A', 'Yes.')], null);
+    expect(r.decision).toBe('agreed');
+  });
+  it('model sees only the part before agreement', () => {
+    const segs = [seg(11, 'Speaker A', 'Yes.'), seg(12, 'Speaker B', 'Sure.'), seg(20, 'Speaker A', 'No, the market is huge.')];
+    expect(consentFocus(segs).map((x) => x.text)).toEqual(['Yes.', 'Sure.']);
   });
 });
