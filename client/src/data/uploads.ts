@@ -4,11 +4,12 @@
  * after the server accepted it (CRC checked server side, NFR7). Then we poll until consent is decided.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Directory, File, Paths, UploadType } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 
 import { crc32, crcHex } from '@/badge/bytes';
 
 import { api, API_URL, authHeaders, demoMode, forgetToken } from './api';
+import { dropWebTake, isWeb, keepWebTake, postAudio, webTakeExists } from './audioFile';
 import { demoUpload } from './demo';
 import { mimeFor } from './liveConsent';
 
@@ -61,6 +62,10 @@ export function subscribeUploads(fn: (s: State) => void): () => void {
 
 /** Park a finished phone-mic take in the inbox. `File.move` is async in SDK 58. */
 export async function keepPhoneRecording(srcUri: string, startedAt: number): Promise<Omit<Upload, 'attempts'>> {
+  if (isWeb) {
+    const t = await keepWebTake(srcUri, `phone-${startedAt}`);
+    return { clientUploadId: `phone-${startedAt}`, uri: t.uri, startedAt, source: 'phone', crc32: t.crc32, size: t.size };
+  }
   const src = new File(srcUri);
   if (!src.exists) throw new Error('missing_recording');
   const dot = srcUri.lastIndexOf('.');
@@ -119,8 +124,9 @@ export async function flushUploads(): Promise<number> {
   let accepted = 0;
   try {
     for (const u of [...state.queue]) {
-      const file = new File(u.uri);
-      if (!file.exists) {
+      const file = isWeb ? null : new File(u.uri);
+      const exists = file ? file.exists : webTakeExists(u.uri);
+      if (!exists) {
         state = { ...state, queue: state.queue.filter((q) => q.clientUploadId !== u.clientUploadId) };
         save();
         continue;
@@ -134,13 +140,7 @@ export async function flushUploads(): Promise<number> {
         body = JSON.stringify(demoUpload(u.startedAt));
       } else {
         try {
-          const res = await file.upload(`${API_URL}/v1/recordings?${qs}`, {
-            httpMethod: 'POST',
-            uploadType: UploadType.MULTIPART,
-            fieldName: 'audio',
-            mimeType: mimeFor(u.uri),
-            headers: await authHeaders(),
-          });
+          const res = await postAudio(u.uri, `${API_URL}/v1/recordings?${qs}`, mimeFor(u.uri), await authHeaders());
           status = res.status;
           body = res.body;
         } catch {
@@ -149,7 +149,8 @@ export async function flushUploads(): Promise<number> {
       }
       if (status === 200 || status === 202) {
         const { id } = JSON.parse(body) as { id: string };
-        file.delete(); // the server has it now
+        if (file) file.delete(); // the server has it now
+        else dropWebTake(u.uri);
         state = {
           queue: state.queue.filter((q) => q.clientUploadId !== u.clientUploadId),
           processing: [...state.processing.filter((p) => p.recordingId !== id), { recordingId: id, clientUploadId: u.clientUploadId, startedAt: u.startedAt }],

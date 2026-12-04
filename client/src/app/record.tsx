@@ -1,10 +1,10 @@
 import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer, useAudioRecorder } from 'expo-audio';
 import { File } from 'expo-file-system';
-import { useKeepAwake } from 'expo-keep-awake';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import { Check, Clock, MicOff, ShieldCheck, Smartphone, Square, Trash2, Volume2, WifiOff, X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, BackHandler, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   FadeIn,
@@ -58,7 +58,15 @@ function deviceSteps(step: number, at: number): AgentStep[] {
  * The green dot is the badge LED: the only place in the app where green appears.
  */
 export default function Record() {
-  useKeepAwake();
+  // Screen stays on while recording. Browsers may refuse a wake lock; that is fine.
+  useEffect(() => {
+    activateKeepAwakeAsync('record').catch(() => {});
+    return () => {
+      void Promise.resolve()
+        .then(() => deactivateKeepAwake('record'))
+        .catch(() => {});
+    };
+  }, []);
   const insets = useSafeAreaInsets();
   const { showToast, kickUploads, online, refresh, processing, events } = useStore();
   const attendingEv = events.find((e) => e.attending);
@@ -569,7 +577,9 @@ function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: Qui
       : maybeNo
         ? 'Checking what was said…'
       : state === 'offline'
-        ? 'Checked after you stop (offline)'
+        ? Platform.OS === 'web'
+          ? 'Checked when you stop (browser)'
+          : 'Checked after you stop (offline)'
         : voices.length >= 2
           ? `${yes} of ${voices.length} voices said yes`
           : (quick?.yesCount ?? 0) >= 2

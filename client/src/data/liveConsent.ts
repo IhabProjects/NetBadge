@@ -5,9 +5,9 @@
  * The phone records WAV (iOS) / AAC-ADTS (Android) so a file still being written can be read.
  */
 import { AudioQuality, IOSOutputFormat, type RecordingOptions } from 'expo-audio';
-import { File, UploadType } from 'expo-file-system';
 
 import { API_URL, apiConfigured, authHeaders, demoMode } from './api';
+import { postAudio } from './audioFile';
 import { demoLive } from './demo';
 
 export const PHONE_RECORDING: RecordingOptions = {
@@ -44,13 +44,7 @@ export async function checkLive(uri: string, seq: number, mode: 'fast' | 'voices
   if (demoMode) return demoLive(uri, mode);
   if (!apiConfigured) return null;
   try {
-    const res = await new File(uri).upload(`${API_URL}/v1/live/consent?seq=${seq}&mode=${mode}&skip=${skip}`, {
-      httpMethod: 'POST',
-      uploadType: UploadType.MULTIPART,
-      fieldName: 'audio',
-      mimeType: mimeFor(uri),
-      headers: await authHeaders(),
-    });
+    const res = await postAudio(uri, `${API_URL}/v1/live/consent?seq=${seq}&mode=${mode}&skip=${skip}`, mimeFor(uri), await authHeaders());
     if (res.status !== 200) return null;
     return JSON.parse(res.body) as QuickResult | LiveResult;
   } catch {
@@ -62,13 +56,7 @@ export async function checkLive(uri: string, seq: number, mode: 'fast' | 'voices
 export async function warmPrep(uri: string, prepId: string, untilSec: number): Promise<void> {
   if (!apiConfigured || demoMode) return;
   try {
-    await new File(uri).upload(`${API_URL}/v1/live/prep?prepId=${encodeURIComponent(prepId)}&untilSec=${untilSec}`, {
-      httpMethod: 'POST',
-      uploadType: UploadType.MULTIPART,
-      fieldName: 'audio',
-      mimeType: mimeFor(uri),
-      headers: await authHeaders(),
-    });
+    await postAudio(uri, `${API_URL}/v1/live/prep?prepId=${encodeURIComponent(prepId)}&untilSec=${untilSec}`, mimeFor(uri), await authHeaders());
   } catch {
     // next 30 s tick retries; Stop still runs the full pipeline
   }
