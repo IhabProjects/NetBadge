@@ -8,7 +8,8 @@ import path from 'node:path';
 
 const out = path.resolve(process.argv[2] ?? 'dist');
 const demo = process.argv.includes('--demo');
-const env = { ...process.env, EXPO_PUBLIC_DEMO: demo ? '1' : '0' };
+// Never bake a local dev sign-in token into a public build: each browser registers its own account.
+const env = { ...process.env, EXPO_PUBLIC_DEMO: demo ? '1' : '0', EXPO_PUBLIC_API_TOKEN: '' };
 if (!demo && !env.EXPO_PUBLIC_API_URL) throw new Error('Set EXPO_PUBLIC_API_URL for a live build, or pass --demo');
 
 execFileSync('npx', ['expo', 'export', '--platform', 'web', '--clear', '--output-dir', out], { stdio: 'inherit', env });

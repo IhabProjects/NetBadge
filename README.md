@@ -17,8 +17,28 @@
 
 ---
 
+## Live app
+
+| | Link | What it is |
+|---|---|---|
+| **Web app (live)** | **https://netbadge.vercel.app** | The real app connected to the hosted API and AI. Each browser gets its own account automatically, no login needed. |
+| Web app (demo) | https://netbadge-demo.vercel.app | Same app with hand-written sample data: every screen filled in, nothing sent anywhere. Best first look. |
+| API | https://api-production-03cb63e7.up.railway.app/health | Fastify API on Railway (PostgreSQL 17). `/health` shows the AI providers and today's AI spend. |
+
+**Notes for testing**
+
+- **No login.** Open the live link, fill in onboarding (any name, pick an industry and a goal, tick the promise). Your account lives in that browser; a private window starts a fresh one.
+- **Start with the demo link** to see a full event: ranked follow-ups, promises, a conversation with consent evidence, summary with cited quotes, the transcript, and Ask (try *"Who can help me find an internship?"*).
+- **Live link, things to try:** *Plan an upcoming event* (paste a Luma or Eventbrite link), *Discover* (events near your city), *Ask*, and *Record* (allow the microphone; say the announcement, then two people each say *"yes, you can record"*).
+- **Badge tab** needs the NBeta hardware and the Android/iOS build (Bluetooth). On the web it says the badge is unavailable.
+- **Limits** (public API): 120 requests/min per IP, 15/min on AI routes, 10 new accounts/hour per IP, and a $1/day AI budget for optional features. You may see *"try again later"* if many people test at once.
+- Unit tests: `cd server && npm test` (119 tests) and `cd client && npm test`. See [Testing](#testing).
+
+---
+
 ## Contents
 
+- **[Live app and notes for testing](#live-app)**
 0. **[Try it in 5 minutes (demo mode, no key)](#try-it-in-5-minutes-demo-mode)**
 1. [What it is](#what-it-is)
 2. [App tour](#app-tour)
@@ -513,7 +533,7 @@ The fix: speech-to-text sometimes labels pieces of the announcement ("If anyone 
 
 | Suite | Result |
 |---|---|
-| Server (`npm run check`) | **93 tests pass**: consent rules, two-voice rule, grounding, uploads, encryption and deletion, owner-only access, live consent, every agent's quote checks, events, discover jobs, scout dedupe, Ask streaming, daily budget |
+| Server (`npm run check`) | **119 tests pass**: consent rules, two-voice rule, grounding, uploads, encryption and deletion, owner-only access, live consent, every agent's quote checks, events, discover jobs, scout dedupe, Ask streaming, daily budget, rate limits |
 | Client (`npm run check`) | Type check, lint and tests pass |
 | Firmware host test | ADPCM SNR 27.4 dB (target > 20), 3.95:1 compression, CRC-32 equals zlib |
 
@@ -532,6 +552,13 @@ All AI calls use the OpenAI key in `server/.env`. To keep spend predictable:
 | Models | `gpt-5.4-mini` (`FAST_MODEL`) for consent, summary, Ask, prep, contact and follow-up; `gpt-5.5` (`LLM_MODEL`) for ranking and event search |
 
 Also set a monthly limit in the OpenAI dashboard (Settings → Limits) as a hard stop.
+
+**Hosted API protection.** Per-IP rate limits (`@fastify/rate-limit`): `RATE_LIMIT_PER_MIN` (120) on every route, `AI_PER_MIN` (15) on routes that call a model, `REGISTER_PER_HOUR` (10) on account creation. Over the limit the API answers `429` with `Retry-After`. CORS allows browser origins from `CORS_ORIGINS`. Tests: `server/test/ratelimit.test.ts`.
+
+### Deploying
+
+- **API (Railway):** `server/Dockerfile` + `server/railway.json` (Node 22, ffmpeg, `prisma migrate deploy` on start). Add a PostgreSQL service, set `DATABASE_URL`, `DATA_KEY`, `OPENAI_API_KEY` as service variables, then `railway up` from `server/`.
+- **Web (Vercel):** `cd client && EXPO_PUBLIC_API_URL=<api url> npm run build:web` (or `npm run build:web:demo`), then `vercel deploy dist --prod`. The script fixes font paths for static hosts and never bakes a dev token into the build.
 
 ---
 
@@ -764,7 +791,7 @@ NetBadge/
 
 | Command | What it proves |
 |---|---|
-| `cd server && npm run check` | Type check + 93 tests: consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep, live consent (fast and voices), agents dropping invented quotes/names/emails, ranking abstention, follow-up fallback, events grouping, discover jobs, scout catalog and dedupe, Ask streaming |
+| `cd server && npm run check` | Type check + 119 tests: rate limits and CORS, consent rules, grounding, upload CRC and idempotency, audio deletion, owner-only access, deletion, content-free events, the 1-hour sweep, live consent (fast and voices), agents dropping invented quotes/names/emails, ranking abstention, follow-up fallback, events grouping, discover jobs, scout catalog and dedupe, Ask streaming |
 | `cd server && npm run eval:agents -- --token <t> --paid` | Spoken conversations (TTS) through the real pipeline, then every agent: grouping, contact cards, ranking, drafts, promises, Ask, finder, prep |
 | `cd server && npm run eval:consent [-- --paid]` | Consent decision against SRD criteria C1–C5 over 100 runs (free on code rules; `--paid` adds the model and the judge) |
 | `cd server && npm run eval:summary` | Grounding, length, timestamps, "not enough to summarise" |
@@ -817,4 +844,4 @@ Manual hardware tests TC-01 to TC-05 (agreed, declined, double-press delete, off
 
 CSC 3324, Al Akhawayn University: Aya Sbia · Ihab El Bani · Jihane Erraji · Hamza Ifleh · Ryad Stitou.
 
-Private repository. All rights reserved.
+Source: https://github.com/IhabProjects/NetBadge
