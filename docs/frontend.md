@@ -45,7 +45,7 @@ Tag vocabulary = INDUSTRIES / GOALS / TOPICS in src/data/profile.tsx (server sho
 
 ## Input sources (device vs app)
 - Badge (NBeta): BLE transfer of microSD files, resume, delete-after-ack (FR10-12). Native BLE => dev build, not Expo Go.
-- Phone mic fallback: works in Expo Go (expo-audio). Must play the same announcement first (FR3) and use the same pipeline.
+- Phone mic fallback: works in Expo Go (expo-audio). Plays the announcement first, then starts the mic (FR3). While recording, a snapshot goes up every 30 s so Stop is not starting from zero. Same pipeline as the badge.
 - Both feed one pipeline: upload -> 30 s diarised consent check (FR6-7) -> declined/unclear: delete audio+transcript, keep time+reason (FR8-9) -> agreed: full transcript w/ confidence (FR13) -> summary w/ timestamps, grounded (FR15-17) -> delete audio (FR20).
 
 ## States and quality (done)
@@ -65,3 +65,6 @@ Tag vocabulary = INDUSTRIES / GOALS / TOPICS in src/data/profile.tsx (server sho
 
 ## Known gaps
 - LinkedIn PDF picked on the phone; server parser exists (POST /v1/profile/linkedin-pdf) but onboarding does not upload it yet. BLE and phone recording not yet run on a device. Android not run on device. Onboarding modal logs a harmless "first screen in stack" warning when deep-linked cold.
+
+## Agent transparency
+`components/AgentSteps.tsx`: timeline of every agent step (agent, what it does, outcome, model/tool, time; queued steps greyed). Record screen polls `/v1/recordings/:id` every 1 s while checking; consent result shows the final trace; conversation detail has "How NetBadge handled this" (expands). Ask shows each tool step live as a checklist.

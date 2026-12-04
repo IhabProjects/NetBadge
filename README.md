@@ -493,7 +493,7 @@ All AI calls use the OpenAI key in `server/.env`. To keep spend predictable:
 | Paid evals | Only with `--paid`, with the estimate printed first: consent ~$1.50, audio ~$0.60, agents ~$1.50, summary ~$0.20. Without `--paid`, consent and summary evals run free on the code rules. |
 | Event search | 2 web-search lanes (was 4), small search context, at most 6 events per lane |
 | Live consent | Fast word check every 3 s. The speaker check runs only after a yes is heard, at most every 5 s, and both stop as soon as two voices said yes. |
-| Models | `gpt-5.5` for consent, summaries, ranking and follow-ups; `gpt-5.4-mini` (`FAST_MODEL`) for Ask, prep and contact cards |
+| Models | `gpt-5.4-mini` (`FAST_MODEL`) for consent, summary, Ask, prep, contact and follow-up; `gpt-5.5` (`LLM_MODEL`) for ranking and event search |
 
 Also set a monthly limit in the OpenAI dashboard (Settings → Limits) as a hard stop.
 

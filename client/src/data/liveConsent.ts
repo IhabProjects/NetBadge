@@ -55,3 +55,19 @@ export async function checkLive(uri: string, seq: number, mode: 'fast' | 'voices
     return null;
   }
 }
+
+/** Snapshot of the take so far. The server starts consent / transcription while people are still talking. */
+export async function warmPrep(uri: string, prepId: string, untilSec: number): Promise<void> {
+  if (!apiConfigured) return;
+  try {
+    await new File(uri).upload(`${API_URL}/v1/live/prep?prepId=${encodeURIComponent(prepId)}&untilSec=${untilSec}`, {
+      httpMethod: 'POST',
+      uploadType: UploadType.MULTIPART,
+      fieldName: 'audio',
+      mimeType: mimeFor(uri),
+      headers: await authHeaders(),
+    });
+  } catch {
+    // next 30 s tick retries; Stop still runs the full pipeline
+  }
+}

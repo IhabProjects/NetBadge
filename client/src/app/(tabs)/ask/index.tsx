@@ -1,8 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { ArrowUp, Check, Copy, History, Quote, RefreshCw, Search, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeInUp } from 'react-native-reanimated';
 
 import { Markdown } from '@/components/Markdown';
@@ -162,6 +162,7 @@ export default function Ask() {
   };
 
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+  const kbPad = useKeyboardPad(scroll);
 
   return (
     <>
@@ -181,12 +182,13 @@ export default function Ask() {
           ),
         }}
       />
-      <KeyboardAvoidingView behavior={isIOS ? 'padding' : undefined} style={{ flex: 1 }} keyboardVerticalOffset={isIOS ? 90 : 0}>
+      <View style={{ flex: 1 }}>
         <ScrollView
           ref={scroll as never}
+          style={{ flex: 1 }}
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={s.content}
-          keyboardDismissMode="interactive"
+          keyboardDismissMode={isIOS ? 'interactive' : 'on-drag'}
           keyboardShouldPersistTaps="handled"
           onScroll={(e) => {
             const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
@@ -234,7 +236,7 @@ export default function Ask() {
           )}
         </ScrollView>
 
-        <View style={s.composer}>
+        <View style={[s.composer, { paddingBottom: space.sm + kbPad }]}>
           <TextInput
             value={input}
             onChangeText={setInput}
@@ -243,7 +245,15 @@ export default function Ask() {
             style={s.input}
             multiline
             maxLength={500}
+            submitBehavior="newline"
+            textAlignVertical="center"
+            underlineColorAndroid="transparent"
+            autoCapitalize="sentences"
             accessibilityLabel="Message"
+            onFocus={() => {
+              nearBottom.current = true;
+              requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: true }));
+            }}
           />
           {streaming ? (
             <Pressable onPress={stop} accessibilityRole="button" accessibilityLabel="Stop generating" style={[s.sendBtn, { backgroundColor: color.ink }]}>
@@ -255,9 +265,29 @@ export default function Ask() {
             </Pressable>
           )}
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </>
   );
+}
+
+/**
+ * Lift the composer by the keyboard on iOS. Android already resizes the window
+ * (`softwareKeyboardLayoutMode: resize`); extra pad there stacks a second gap.
+ */
+function useKeyboardPad(scroll: RefObject<{ scrollToEnd: (o?: { animated?: boolean }) => void } | null>) {
+  const [pad, setPad] = useState(0);
+  useEffect(() => {
+    const onShow = (e: { endCoordinates: { height: number } }) => {
+      setPad(isIOS ? e.endCoordinates.height : 0);
+      requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: true }));
+    };
+    const onHide = () => setPad(0);
+    const subs = isIOS
+      ? [Keyboard.addListener('keyboardWillShow', onShow), Keyboard.addListener('keyboardDidShow', onShow), Keyboard.addListener('keyboardWillHide', onHide)]
+      : [Keyboard.addListener('keyboardDidShow', onShow), Keyboard.addListener('keyboardDidHide', onHide)];
+    return () => subs.forEach((s) => s.remove());
+  }, [scroll]);
+  return pad;
 }
 
 function Cursor() {
@@ -281,10 +311,27 @@ function AssistantMessage({ m, last, onCopy, onRegenerate, onRate }: { m: ChatMs
         <T variant="label">NetBadge</T>
       </View>
 
-      {live && !m.content ? (
-        <View style={s.thinking}>
-          <ActivityIndicator size="small" color={color.accent} />
-          <T variant="meta">{steps.length ? steps[steps.length - 1] : 'Thinking…'}</T>
+      {live && (steps.length || !m.content) ? (
+        <View style={s.liveSteps} accessibilityLiveRegion="polite">
+          {steps.map((st, i) => (
+            <View key={`${i}-${st}`} style={s.thinking}>
+              <Check size={14} strokeWidth={2.25} color={color.accent} />
+              <T variant="meta" style={{ flex: 1 }}>
+                {st}
+              </T>
+            </View>
+          ))}
+          {!m.content ? (
+            <View style={s.thinking}>
+              <ActivityIndicator size="small" color={color.accent} />
+              <T variant="meta">{steps.length ? 'Reading what it found…' : 'Planning which tools to use…'}</T>
+            </View>
+          ) : (
+            <View style={s.thinking}>
+              <ActivityIndicator size="small" color={color.accent} />
+              <T variant="meta">Writing the answer, checking every quote</T>
+            </View>
+          )}
         </View>
       ) : null}
 
@@ -367,6 +414,7 @@ const s = StyleSheet.create({
   botAvatar: { width: 22, height: 22, borderRadius: 11, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
   thinking: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 2 },
   stepsRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  liveSteps: { gap: 6 },
   cite: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: color.surface, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: color.borderSubtle, paddingHorizontal: space.md, paddingVertical: space.sm },
   citeMeta: { fontFamily: font.bodyMedium, maxWidth: '42%' },
   actions: { flexDirection: 'row', gap: space.xs, marginTop: -2 },
@@ -377,7 +425,8 @@ const s = StyleSheet.create({
     alignItems: 'flex-end',
     gap: space.sm,
     paddingHorizontal: layout.screenPaddingX,
-    paddingVertical: space.sm,
+    paddingTop: space.sm,
+    paddingBottom: space.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: color.borderSubtle,
     backgroundColor: color.bg,
@@ -388,14 +437,16 @@ const s = StyleSheet.create({
     maxHeight: 132,
     borderRadius: 22,
     paddingHorizontal: space.lg,
-    paddingTop: 12,
-    paddingBottom: 12,
+    paddingTop: 11,
+    paddingBottom: 11,
     backgroundColor: color.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.border,
     fontFamily: font.body,
     fontSize: 16,
+    lineHeight: 22,
     color: color.ink,
+    includeFontPadding: false,
   },
   sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
 });

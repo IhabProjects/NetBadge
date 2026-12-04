@@ -3,6 +3,7 @@ import { CalendarDays, Check, FileText, FileX, HandHeart, Send, Target, Trash2, 
 import { EmptyState } from '@/components/States';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
+import { AgentActivity } from '@/components/AgentSteps';
 import { Rate } from '@/components/Rate';
 import { Card, ListGroup, ListRow, T, TimeChip } from '@/components/ui';
 import { isShownAsAgreed } from '@/data/consent';
@@ -135,6 +136,8 @@ export default function Detail() {
             />
           ) : null}
         </ListGroup>
+
+        <AgentActivity conversationId={c.id} />
 
         {c.summary.kind === 'points' ? <Rate conversationId={c.id} target="summary" /> : null}
       </ScrollView>

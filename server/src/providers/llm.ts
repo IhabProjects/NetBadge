@@ -112,27 +112,37 @@ export async function askModel<T>(vendor: Vendor, model: string, effort: 'low' |
   }
 }
 
-const DEFAULT_MODEL: Record<Vendor, string> = { openai: 'gpt-5.5', anthropic: 'claude-opus-5-5' };
+const HEAVY: Record<Vendor, string> = { openai: 'gpt-5.5', anthropic: 'claude-opus-5-5' };
+const LIGHT: Record<Vendor, string> = { openai: 'gpt-5.4-mini', anthropic: 'claude-sonnet-5-5' };
+
+/** Heavy = ranking / event search. Light = consent, summary, Ask, prep, contact, follow-up. */
+export function modelsFor(vendor: Vendor): { heavy: string; light: string } {
+  return {
+    heavy: config.LLM_MODEL ?? HEAVY[vendor],
+    light: vendor === 'openai' ? config.FAST_MODEL : LIGHT[vendor],
+  };
+}
 
 /** Same prompts and the same code checks for every vendor. */
 export class ModelLlm implements Llm {
   constructor(
     readonly name: Vendor,
-    private model = config.LLM_MODEL ?? DEFAULT_MODEL[name],
+    private light = modelsFor(name).light,
   ) {}
 
   async suggestConsent(segments: Segment[]): Promise<ConsentSuggestion | null> {
     // Only what was said up to the moment two voices agreed: later talk is not about consent.
     const heard = consentFocus(segments);
     if (heard.length === 0) return null;
-    return askModel(this.name, this.model, 'medium', { system: CONSENT_SYSTEM, user: lines(heard), schema: ConsentSchema, name: 'consent', maxTokens: 4000 });
+    // Code still ANDs the suggestion (FR7). Mini + low is enough and is what the phone is waiting on.
+    return askModel(this.name, this.light, 'low', { system: CONSENT_SYSTEM, user: lines(heard), schema: ConsentSchema, name: 'consent', maxTokens: 4000 });
   }
 
   async draftSummary(transcript: Segment[], me?: { name?: string; headline?: string }): Promise<SummaryDraft> {
     const who = me?.name
       ? `\nThe user wearing the badge is ${me.name}${me.headline ? ` (${me.headline})` : ''}. Their own lines are about them, not the contact: the summary and the title describe the OTHER person.`
       : '';
-    const d = await askModel(this.name, this.model, 'medium', { system: SUMMARY_SYSTEM + who, user: lines(usable(transcript)), schema: SummarySchema, name: 'summary', maxTokens: 8000 });
+    const d = await askModel(this.name, this.light, 'low', { system: SUMMARY_SYSTEM + who, user: lines(usable(transcript)), schema: SummarySchema, name: 'summary', maxTokens: 8000 });
     return d ?? rulesDraft(transcript);
   }
 }

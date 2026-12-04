@@ -101,6 +101,23 @@ describe('pipeline (badge upload -> consent -> transcript -> summary)', () => {
     }
     // FR8: declined/unclear never reached the full transcript stage. 3 consent calls + 1 full call.
     expect(stt.calls.filter((x) => x === 'full')).toHaveLength(1);
+
+    // Agent trace: every step shown, all finished, and no conversation content in it (FR22).
+    type Step = { agent: string; label: string; detail?: string; state: string };
+    const steps = async (id: string) => (await app.inject({ method: 'GET', url: `/v1/conversations/${id}/steps`, headers: as(u.token) })).json<Step[]>();
+    const sa = await steps(a.conversationId!);
+    expect(sa.map((x) => x.agent)).toEqual(['intake', 'consent', 'consent', 'consent', 'librarian', 'transcriber', 'privacy', 'summarizer', 'summarizer', 'contact']);
+    expect(sa.every((x) => x.state === 'done')).toBe(true);
+    expect(sa[3]?.detail).toMatch(/^agreed/);
+    const sd = await steps(d.conversationId!);
+    expect(sd.map((x) => x.agent)).toEqual(['intake', 'consent', 'consent', 'consent', 'privacy', 'librarian']);
+    expect(sd[3]?.detail).toMatch(/^declined/);
+    const words = new Set(agreed.transcript.flatMap((s: { text: string }) => s.text.toLowerCase().match(/[a-z]{6,}/g) ?? []));
+    const traceText = JSON.stringify([sa, sd]).toLowerCase();
+    const leaked = [...words].filter((w) => traceText.includes(w as string) && !/speaker|server|transcript|summary|checking|agreed|declined|conversation|voices/.test(w as string));
+    expect(leaked).toEqual([]);
+    const live = (await app.inject({ method: 'GET', url: `/v1/recordings/${a.recordingId}`, headers: as(u.token) })).json();
+    expect(live.steps).toHaveLength(sa.length);
   });
 });
 

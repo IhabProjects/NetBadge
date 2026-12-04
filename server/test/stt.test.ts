@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
+import { modelsFor } from '../src/providers/llm.js';
 import { mergeConfidence } from '../src/providers/stt.js';
+
+describe('model routing', () => {
+  it('uses the light model for consent/summary work and keeps ranking heavy', () => {
+    expect(modelsFor('openai').light).toMatch(/mini/);
+    expect(modelsFor('openai').heavy).not.toMatch(/mini/);
+    expect(modelsFor('anthropic').light).toMatch(/sonnet/);
+  });
+});
 
 describe('FR13 confidence merge', () => {
   it('weights whisper confidence by overlap, keeps diarized speakers', () => {

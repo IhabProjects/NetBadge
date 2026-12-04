@@ -11,13 +11,13 @@ const Env = z.object({
   OPENAI_API_KEY: z.string().optional(),
   /** openai (uses OPENAI_API_KEY) | anthropic (Claude) | rules = deterministic code only, no model. */
   LLM_PROVIDER: z.enum(['openai', 'anthropic', 'rules']).default('openai'),
-  /** Defaults per provider: gpt-5.5 / claude-opus-5-5. */
+  /** Heavy model (ranking, event search). Defaults: gpt-5.5 / claude-opus-5-5. */
   LLM_MODEL: z.string().optional(),
   /** Judge for evals (C5, summary quality). Same vendor as LLM_PROVIDER (openai when rules). Defaults: gpt-5.4-mini / claude-sonnet-5-5. */
   JUDGE_MODEL: z.string().optional(),
   /** Daily cap (USD, estimated) for optional AI features. Recording processing is never capped. */
   AI_DAILY_BUDGET_USD: z.coerce.number().min(0).default(1),
-  /** Model for light agent work (Ask, prep, contact cards). */
+  /** Light model: consent, summary, Ask, prep, contact, follow-up. Ranking/finder stay on LLM_MODEL. */
   FAST_MODEL: z.string().default('gpt-5.4-mini'),
 });
 

@@ -61,7 +61,7 @@ export function templateDraft(i: DraftInput): Draft {
 export async function draftFollowUp(b: Brain, i: DraftInput): Promise<Draft> {
   const user = `CONTACT CARD\n${JSON.stringify(i.contact ?? {}, null, 0)}\n\nSUMMARY\n${i.summary}\n\nTRANSCRIPT\n${transcriptLines(i.transcript)}`;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const d = await think(b, { system: SYSTEM(i), user, schema: Schema, name: 'followup', maxTokens: 3000 });
+    const d = await think(b, { system: SYSTEM(i), user, schema: Schema, name: 'followup', maxTokens: 3000 }, { fast: true });
     if (!d) break;
     const seg = cite(i.transcript, d.detailQuote, i.contact?.me || undefined);
     if (!seg) continue; // the "real detail" must be real

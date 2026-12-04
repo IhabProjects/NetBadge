@@ -24,13 +24,14 @@ Client: `EXPO_PUBLIC_API_URL=http://<LAN-IP>:8787` in client/.env. Badge input n
 | Env | Values | Note |
 |---|---|---|
 | STT_PROVIDER | `openai` (required, OPENAI_API_KEY) | gpt-4o-transcribe-diarize for speakers + whisper-1 verbose_json for per-segment confidence (exp(avg_logprob), weighted by overlap) |
-| LLM_PROVIDER | `openai` (default) · `anthropic` · `rules` | openai = gpt-5.5 structured outputs (same OPENAI_API_KEY as STT); anthropic = Claude Opus 5.5; rules = code only (no model). LLM_MODEL / JUDGE_MODEL override (judge default gpt-5.4-mini, same vendor) |
+| LLM_PROVIDER | `openai` (default) · `anthropic` · `rules` | Light `FAST_MODEL` (gpt-5.4-mini / Claude Sonnet) for consent, summary, Ask, prep, contact, follow-up. Heavy `LLM_MODEL` (gpt-5.5 / Claude Opus) for ranking and event search. `rules` = code only. JUDGE_MODEL defaults to gpt-5.4-mini. |
 NFR10: confirm both provider orgs are set not to train on pilot data before the first event.
 
 ## Pipeline (src/pipeline/run.ts)
 upload (encrypted, AES-256-GCM) -> ffmpeg first 30 s -> STT -> consent -> declined/unclear: delete audio, keep time + reason (FR8-9)
 -> agreed: full STT -> store transcript (encrypted) -> delete audio (FR20) -> summary -> grounding -> done.
 Stages persist; restart resumes. Sweep every 5 min: undecided after 1 h -> audio deleted, "Not recorded" (NFR12).
+Agent trace (src/pipeline/trace.ts): every step is written to `Recording.trace` as it starts and ends: agent (intake, consent, librarian, transcriber, privacy, summarizer, contact), label, detail, tool (STT/model/rules), ms, state. Counts and rule codes only, never content (FR22; test asserts no transcript words leak). Steps cut by a restart show as "Interrupted, resuming".
 
 ## FR7 consent (src/pipeline/consent.ts) — the model suggests, code decides
 - Read in time order, sentence by sentence. Agreed the moment 2 different voices each said a clear yes (no hedge: not/wait/maybe) and no voice is left doubting the recording ("wait, who is this for?").
@@ -54,7 +55,8 @@ Code decides "Not enough to summarise" (<3 usable segments or <40 words). Each p
 | POST | /v1/profile/linkedin-pdf | multipart `file`; parsed in memory, PDF not stored -> {name, headline, skills, roles, suggestedIndustries, suggestedTopics} |
 | POST | /v1/recordings | multipart: fields `clientUploadId`, `startedAt` (ms), `source` (badge/phone), `crc32` (hex) BEFORE the `audio` file part. 202 {id,status}; same clientUploadId -> 200 duplicate; CRC mismatch -> 422 (NFR7) |
 | POST | /v1/live/consent | phone only: multipart `audio` = recording so far (WAV/ADTS). -> {voices[{speaker, stance yes/no/none, quote, t}], decision, reason, basis}. Display only; audio in temp dir for one STT call; 429 while a check for that user is running |
-| GET | /v1/recordings, /v1/recordings/:id | unfinished list; {status, conversationId} |
+| GET | /v1/recordings, /v1/recordings/:id | unfinished list; {status, conversationId, steps} (live agent trace) |
+| GET | /v1/conversations/:id/steps | agent trace that produced this conversation |
 | GET | /v1/conversations, /:id | client `Conversation` contract, newest first, finished only |
 | DELETE | /v1/conversations/:id | audio file + all rows (FR19) |
 | POST | /v1/conversations/:id/ratings | {target: transcript|summary, score 1-5} -> event only |
@@ -81,7 +83,8 @@ User · Recording (status, encrypted audio path, idempotency key) · Conversatio
 - Ranking (POST /v1/events/:id/rank, cached by goal + conversation set): ranked only with the other person's verbatim quote; rules mode abstains. Follow-up (POST /v1/conversations/:id/followup): detail quote verified, else retry, else template; LinkedIn ≤ 300 chars.
 - Finder (POST /v1/events/find) and Discover use OpenAI web_search. Discover is a job: 4 lanes in parallel (≤5 events each, flyer = page og:image), GET /v1/events/discover/:job streams results as lanes finish (first in ~20-30 s); page 2-5 with exclude list. Jobs live in memory 15 min.
 - Ask (POST /v1/ask): OpenAI function-calling loop (list_events, search, get_conversation, list_promises), ≤ 6 steps; citations verified.
-- Live consent: two lanes. `mode=fast` gpt-4o-mini-transcribe text → yes/no in ~1-2 s; `mode=voices` diarized → per-voice stance. `skip` = announcement seconds.
+- Live consent: two lanes. `mode=fast` gpt-4o-mini-transcribe text → yes/no in ~1-2 s; `mode=voices` diarized → per-voice stance. Phone plays the announcement first, then records, so `skip` is 0.
+- Live prep: POST /v1/live/prep every ~30 s with the audio so far (`prepId` = later `clientUploadId`). Consent + transcript are reused when the finished file is uploaded.
 - Weekly scout (src/agents/scout.ts): every 6 h, user cities not scanned for 7 days are searched (4 lanes, next 30 days) into CityEvent; GET /v1/discover (flyers first client-side, For you = 2 topics or an industry named), POST /v1/discover/refresh (1/h/city), POST /v1/discover/:id/plan. Profile has `city`.
 - Ask streaming: POST /v1/ask/stream (SSE step/delta/done/error, answer read from partial JSON); chats stored on the phone (client/src/data/chats.ts).
 - Agent e2e: `npm run eval:agents -- --token <test token>` (TTS conversations → real pipeline → every agent). 2026-11-25: investor ranked first with her own quote; drafts cite real details; promises found; synthetic per-line TTS voices sometimes split into 3-4 diarized speakers → unclear (fails safe).

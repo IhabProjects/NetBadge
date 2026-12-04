@@ -142,3 +142,16 @@ export type CityEvent = {
   plannedEventId: string | null;
 };
 export type DiscoverFeed = { city: string; scannedAt: number | null; scanning: boolean; events: CityEvent[] };
+
+/** One step an agent took on a recording (server pipeline/trace.ts). Metadata only, never content. */
+export type AgentName = 'device' | 'intake' | 'consent' | 'transcriber' | 'privacy' | 'summarizer' | 'contact' | 'librarian';
+export type AgentStep = {
+  id: string;
+  agent: AgentName;
+  label: string;
+  detail?: string;
+  state: 'running' | 'done' | 'skipped' | 'failed' | 'queued';
+  tool?: string;
+  startedAt: number;
+  ms?: number;
+};

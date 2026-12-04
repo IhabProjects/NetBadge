@@ -6,6 +6,13 @@ import { color, font } from './index';
 export const isIOS = Platform.OS === 'ios';
 export const isAndroid = Platform.OS === 'android';
 
+/**
+ * iOS 26 moved UINavigationItem search into the bottom toolbar.
+ * Older iOS (and most simulators) still stack it under the large title.
+ * Never treat "iOS" as enough — the overlap only exists on 26+.
+ */
+export const iosBottomSearch = isIOS && parseFloat(String(Platform.Version)) >= 26;
+
 /** Native-stack header styled to the Brand Lock. Large titles on iOS, standard app bar on Android. */
 export const stackHeader = {
   headerTintColor: color.accent,

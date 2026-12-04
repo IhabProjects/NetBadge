@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { crc32 } from 'node:zlib';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -85,6 +86,65 @@ describe('POST /v1/live/consent', () => {
     expect(ok.json().decision).toBe('agreed');
     const no = await post(token, 1);
     expect(no.json().decision).toBe('declined');
+  });
+});
+
+describe('POST /v1/live/prep then recordings reuses the work', () => {
+  let app: FastifyInstance;
+  let audio: Buffer;
+  const stt = new ScriptStt([AGREED]);
+  beforeAll(async () => {
+    app = await buildApp({ stt, llm: new RulesLlm() });
+    const wav = path.join(tmpdir(), 'nb-prep.wav');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=3', wav]);
+    audio = readFileSync(wav);
+  });
+  afterAll(() => app.close());
+
+  function filePart(boundary: string, buf: Buffer) {
+    return Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="rec.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
+      buf,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+  }
+
+  it('skips consent STT on the finished upload when prep already decided', async () => {
+    const { token } = (await app.inject({ method: 'POST', url: '/v1/auth/register' })).json<{ token: string }>();
+    const auth = { authorization: `Bearer ${token}` };
+    const prepId = 'phone-prep01';
+    const prep = await app.inject({
+      method: 'POST',
+      url: `/v1/live/prep?prepId=${prepId}&untilSec=30`,
+      headers: { ...auth, 'content-type': 'multipart/form-data; boundary=nbprep' },
+      payload: filePart('nbprep', audio),
+    });
+    expect(prep.statusCode).toBe(200);
+    expect(prep.json().decision).toBe('agreed');
+    const afterPrep = stt.calls.length;
+    expect(afterPrep).toBeGreaterThanOrEqual(1);
+
+    const crc = crc32(audio).toString(16).padStart(8, '0');
+    const rec = await app.inject({
+      method: 'POST',
+      url: `/v1/recordings?clientUploadId=${prepId}&startedAt=${Date.now()}&source=phone&crc32=${crc}`,
+      headers: { ...auth, 'content-type': 'multipart/form-data; boundary=nbup' },
+      payload: filePart('nbup', audio),
+    });
+    expect(rec.statusCode).toBe(202);
+    const id = rec.json().id as string;
+    let done: { status: string; conversationId: string | null } | undefined;
+    for (let i = 0; i < 200; i++) {
+      const r = (await app.inject({ method: 'GET', url: `/v1/recordings/${id}`, headers: auth })).json();
+      if (r.status === 'done' || r.status === 'failed') {
+        done = r;
+        break;
+      }
+      await new Promise((res) => setTimeout(res, 50));
+    }
+    expect(done?.status).toBe('done');
+    expect(done?.conversationId).toBeTruthy();
+    expect(stt.calls.length).toBe(afterPrep);
   });
 });
 

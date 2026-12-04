@@ -34,6 +34,7 @@ export default function TabsLayout() {
         name="ask"
         options={{
           title: 'Ask',
+          tabBarHideOnKeyboard: true,
           tabBarIcon: ({ color: c, focused }) => <MessageCircleQuestion size={24} strokeWidth={focused ? 2 : 1.5} color={c} />,
         }}
       />

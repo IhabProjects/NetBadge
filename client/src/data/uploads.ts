@@ -58,6 +58,27 @@ export function subscribeUploads(fn: (s: State) => void): () => void {
   return () => listeners.delete(fn);
 }
 
+/** Park a finished phone-mic take in the inbox. `File.move` is async in SDK 58. */
+export async function keepPhoneRecording(srcUri: string, startedAt: number): Promise<Omit<Upload, 'attempts'>> {
+  const src = new File(srcUri);
+  if (!src.exists) throw new Error('missing_recording');
+  const dot = srcUri.lastIndexOf('.');
+  const ext = dot >= 0 ? srcUri.slice(dot) : '.wav';
+  const dest = new File(inbox(), `phone-${startedAt}${ext}`);
+  if (dest.exists) dest.delete();
+  try {
+    await src.move(dest);
+  } catch {
+    // Live consent may still have the source open; copy then drop the original.
+    await src.copy(dest);
+    if (src.exists) src.delete();
+  }
+  const size = dest.size ?? 0;
+  if (!dest.exists || size === 0) throw new Error('empty_recording');
+  const crc = await fileCrc(dest);
+  return { clientUploadId: `phone-${startedAt}`, uri: dest.uri, startedAt, source: 'phone', crc32: crc, size };
+}
+
 /** CRC-32 of a file on the phone, read in 256 KB chunks. */
 export async function fileCrc(file: File): Promise<string> {
   const h = file.open();

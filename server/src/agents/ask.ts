@@ -156,7 +156,7 @@ export async function ask(b: Brain, userId: string, question: string, history: T
   // No tool loop: answer from the best keyword matches (with a model if there is one).
   const hits = search(data.convs, question, 12);
   if (b.vendor) {
-    const d = await think(b, { system: SYSTEM, user: `QUESTION\n${question}\n\nMATCHES\n${JSON.stringify(hits)}\n\nEVENTS\n${JSON.stringify(t.list_events())}`, schema: AnswerSchema, name: 'answer', maxTokens: 3000 });
+    const d = await think(b, { system: SYSTEM, user: `QUESTION\n${question}\n\nMATCHES\n${JSON.stringify(hits)}\n\nEVENTS\n${JSON.stringify(t.list_events())}`, schema: AnswerSchema, name: 'answer', maxTokens: 3000 }, { fast: true });
     if (d) return { answer: d.answer, citations: verify(data.convs, d.citations), steps: ['Searched your conversations'] };
   }
   if (hits.length === 0) return { answer: 'I could not find that in your conversations.', citations: [], steps: ['Searched your conversations'] };

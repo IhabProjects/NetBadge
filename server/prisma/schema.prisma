@@ -62,6 +62,8 @@ model Recording {
   /// NFR1, NFR12: when consent was decided and when the summary was ready.
   decidedAt      DateTime?
   doneAt         DateTime?
+  /// Agent steps the pipeline ran (agent, step, timing, counts). Metadata only, never content (FR22).
+  trace          Json?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   conversation   Conversation?

@@ -4,7 +4,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { Answer, Brief, Channel, DiscoverFeed, DiscoverJob, Conversation, Draft, EventCandidate, EventDetail, EventSummary, Prep, PromiseRow, Ranking } from './types';
+import type { AgentStep, Answer, Brief, Channel, DiscoverFeed, DiscoverJob, Conversation, Draft, EventCandidate, EventDetail, EventSummary, Prep, PromiseRow, Ranking } from './types';
 
 const TOKEN_KEY = 'netbadge.token.v1';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
@@ -74,7 +74,9 @@ export type NewEvent = {
 export const api = {
   listConversations: () => call<Conversation[]>('/v1/conversations'),
   deleteConversation: (id: string) => call<void>(`/v1/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  recording: (id: string) => call<{ id: string; status: string; conversationId: string | null }>(`/v1/recordings/${encodeURIComponent(id)}`),
+  recording: (id: string) => call<{ id: string; status: string; conversationId: string | null; steps: AgentStep[] }>(`/v1/recordings/${encodeURIComponent(id)}`),
+  /** Agent steps that produced a conversation (how it was handled). */
+  conversationSteps: (id: string) => call<AgentStep[]>(`/v1/conversations/${encodeURIComponent(id)}/steps`),
   /** FR22: ratings are logged as events (NFR3, NFR4). */
   rate: (conversationId: string, target: 'transcript' | 'summary', score: number) =>
     call<void>(`/v1/conversations/${encodeURIComponent(conversationId)}/ratings`, { method: 'POST', body: JSON.stringify({ target, score }) }),

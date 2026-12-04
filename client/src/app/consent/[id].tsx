@@ -1,14 +1,17 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { Check, CircleSlash } from 'lucide-react-native';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AgentSteps } from '@/components/AgentSteps';
 import { Button, T } from '@/components/ui';
+import { api } from '@/data/api';
 import { isShownAsAgreed, notRecordedReason } from '@/data/consent';
 import { clock } from '@/data/format';
 import { useStore } from '@/data/store';
+import type { AgentStep } from '@/data/types';
 import { color, font, layout, radius, space } from '@/theme';
 import { haptic } from '@/theme/platform';
 
@@ -29,6 +32,13 @@ export default function Consent() {
   const c = useStore().get(id);
   const insets = useSafeAreaInsets();
   const agreed = !!c && isShownAsAgreed(c);
+  const [steps, setSteps] = useState<AgentStep[] | null>(null);
+
+  // The real agent trace for this conversation; the static list below is only the fallback.
+  useEffect(() => {
+    if (!id) return;
+    api.conversationSteps(id).then(setSteps, () => setSteps([]));
+  }, [id]);
 
   useEffect(() => {
     if (c) (agreed ? haptic.success : haptic.warning)();
@@ -84,21 +94,27 @@ export default function Consent() {
           </Animated.View>
         ) : null}
 
-        <Animated.View entering={FadeInDown.delay(260).duration(260)} style={{ marginTop: space.xl }}>
-          <T variant="meta" style={s.label}>
-            {agreed ? 'What happens next' : 'What we did'}
-          </T>
-          <View style={{ gap: space.md }}>
-            {next.map((line) => (
-              <View key={line} style={s.nextRow}>
-                <View style={s.bullet} />
-                <T variant="body" style={{ flex: 1 }}>
-                  {line}
-                </T>
-              </View>
-            ))}
-          </View>
-        </Animated.View>
+        {steps?.length ? (
+          <Animated.View entering={FadeInDown.delay(260).duration(260)} style={{ marginTop: space.xl }}>
+            <AgentSteps steps={steps} showQueued={false} />
+          </Animated.View>
+        ) : (
+          <Animated.View entering={FadeInDown.delay(260).duration(260)} style={{ marginTop: space.xl }}>
+            <T variant="meta" style={s.label}>
+              {agreed ? 'What happens next' : 'What we did'}
+            </T>
+            <View style={{ gap: space.md }}>
+              {next.map((line) => (
+                <View key={line} style={s.nextRow}>
+                  <View style={s.bullet} />
+                  <T variant="body" style={{ flex: 1 }}>
+                    {line}
+                  </T>
+                </View>
+              ))}
+            </View>
+          </Animated.View>
+        )}
       </ScrollView>
 
       <View style={[s.footer, { paddingBottom: Math.max(insets.bottom, space.lg) }]}>

@@ -2,9 +2,9 @@ import { requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer, us
 import { File } from 'expo-file-system';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
-import { Check, Clock, MicOff, ShieldCheck, Smartphone, Square, Trash2, UploadCloud, Volume2, WifiOff, X } from 'lucide-react-native';
+import { Check, Clock, MicOff, ShieldCheck, Smartphone, Square, Trash2, Volume2, WifiOff, X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   FadeIn,
@@ -15,14 +15,16 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AgentSteps } from '@/components/AgentSteps';
 import { Button, Card, ListGroup, ListRow, T } from '@/components/ui';
 import { ANNOUNCEMENT } from '@/data/announcement';
 import { api } from '@/data/api';
 import { offset } from '@/data/format';
 import { eventTitle } from '@/data/events';
 import { useStore } from '@/data/store';
-import { checkLive, PHONE_RECORDING, type LiveResult, type QuickResult } from '@/data/liveConsent';
-import { enqueue, fileCrc, inbox, whenDecided } from '@/data/uploads';
+import type { AgentStep } from '@/data/types';
+import { checkLive, PHONE_RECORDING, warmPrep, type LiveResult, type QuickResult } from '@/data/liveConsent';
+import { enqueue, keepPhoneRecording, whenDecided } from '@/data/uploads';
 import { color, font, layout, radius, space } from '@/theme';
 import { haptic } from '@/theme/platform';
 
@@ -34,15 +36,21 @@ const ANNOUNCE_MS = 9978; // length of assets/audio/announce.m4a (npm run prompt
 const LIVE_EVERY_MS = 2000;
 const VOICES_MIN_GAP_MS = 2500;
 const VOICES_EVERY_MS = 4000;
-/** The announcement often starts a little after the recording; skip this much extra so its tail is not checked. */
-const ANNOUNCE_MARGIN_S = 1;
-const LIVE_UNTIL_SEC = 36; // consent window (30 s) + a little for the last words
+const LIVE_UNTIL_SEC = 32; // consent window (30 s) + a little for the last words
+const PREP_EVERY_MS = 30_000; // start the real pipeline on the audio-so-far, so Stop is not from zero
 
-const CHECK_STEPS = [
-  { title: 'Saved on the phone', hint: 'Kept until the server confirms it arrived', Icon: Smartphone },
-  { title: 'Uploaded', hint: 'Sent encrypted to the NetBadge server', Icon: UploadCloud },
-  { title: 'Everyone said yes?', hint: 'Listening for a yes from every voice', Icon: ShieldCheck },
-];
+const STEPS_EVERY_MS = 1000; // agent activity refresh while checking
+const SHOW_DONE_MS = 1200; // let the last agent step land before opening the result
+
+/** On-device steps before the server's agents take over. */
+function deviceSteps(step: number, at: number): AgentStep[] {
+  return [
+    { id: 'd-save', agent: 'device', label: step >= 1 ? 'Saved on the phone' : 'Saving on the phone', detail: step >= 1 ? 'Kept, encrypted, until the server confirms it' : undefined, state: step >= 1 ? 'done' : 'running', startedAt: at },
+    ...(step >= 1
+      ? [{ id: 'd-up', agent: 'device' as const, label: step >= 2 ? 'Uploaded to NetBadge' : 'Uploading', detail: step >= 2 ? 'Sent encrypted, checksum attached' : undefined, state: step >= 2 ? ('done' as const) : ('running' as const), startedAt: at }]
+      : []),
+  ];
+}
 
 /**
  * Phone microphone recording: the "virtual badge" (PRD R2). Same announcement, same double-press-style
@@ -63,11 +71,22 @@ export default function Record() {
   const [step, setStep] = useState(0);
   const startedAt = useRef(0);
   const left = useRef(false); // closed during checking: do not navigate when the result arrives
+  const stopping = useRef(false);
+  const liveCut = useRef(false);
+  const liveBusy = useRef(0);
+  const liveIdle = useRef<(() => void) | null>(null);
+  const prepId = useRef('');
+  const prepBusy = useRef(0);
+  const prepIdle = useRef<(() => void) | null>(null);
   const [level, setLevel] = useState<number[]>(() => Array(BARS).fill(0));
   const [wait, setWait] = useState(0);
   const [liveRes, setLiveRes] = useState<LiveResult | null>(null);
   const [quick, setQuick] = useState<QuickResult | null>(null);
   const [liveState, setLiveState] = useState<'idle' | 'checking' | 'offline' | 'closed' | 'agreed'>('idle');
+  const [agentSteps, setAgentSteps] = useState<AgentStep[]>([]);
+  const [now, setNow] = useState(() => Date.now());
+  const [stoppedAt, setStoppedAt] = useState(0);
+  const [recordingId, setRecordingId] = useState<string | null>(null);
 
   // Live consent preview (phone only), two lanes after the announcement, until the 30 s window is heard:
   // fast = words only (every 2 s); voices = speaker-labelled, run as soon as the fast lane hears a yes or a no.
@@ -80,32 +99,43 @@ export default function Record() {
     let seq = 0;
     let heardSomething = false;
     let lastVoices = 0;
-    const skip = Math.round(ANNOUNCE_MS / 100) / 10 + ANNOUNCE_MARGIN_S;
     const over = () => (Date.now() - startedAt.current) / 1000 > LIVE_UNTIL_SEC;
     const declined = () => {
       done = true;
       haptic.warning();
       AccessibilityInfo.announceForAccessibility('Someone said no. Delete the recording.');
     };
-    const runVoices = (uri: string) => {
-      voicesBusy = true;
-      lastVoices = Date.now();
-      void checkLive(uri, seq++, 'voices', skip).then((r) => {
-        voicesBusy = false;
-        if (done || !r) return;
-        setLiveRes(r);
-        if (r.decision === 'declined') declined();
-        else if (r.decision === 'agreed') {
-          // Two voices said yes: done. Stop checking so nothing distracts the conversation.
-          done = true;
-          setLiveState('agreed');
-          haptic.success();
-          AccessibilityInfo.announceForAccessibility('Everyone said yes. You are good to talk.');
+    const track = (p: Promise<unknown>) => {
+      liveBusy.current += 1;
+      void p.finally(() => {
+        liveBusy.current -= 1;
+        if (liveBusy.current === 0) {
+          liveIdle.current?.();
+          liveIdle.current = null;
         }
       });
     };
+    const runVoices = (uri: string) => {
+      voicesBusy = true;
+      lastVoices = Date.now();
+      track(
+        checkLive(uri, seq++, 'voices', 0).then((r) => {
+          voicesBusy = false;
+          if (done || liveCut.current || !r) return;
+          setLiveRes(r);
+          if (r.decision === 'declined') declined();
+          else if (r.decision === 'agreed') {
+            // Two voices said yes: done. Stop checking so nothing distracts the conversation.
+            done = true;
+            setLiveState('agreed');
+            haptic.success();
+            AccessibilityInfo.announceForAccessibility('Everyone said yes. You are good to talk.');
+          }
+        }),
+      );
+    };
     const tick = () => {
-      if (done) return;
+      if (done || liveCut.current) return;
       if (over()) {
         done = true;
         setLiveState('closed');
@@ -116,16 +146,18 @@ export default function Record() {
       const uri = recorder.uri;
       if (!fastBusy) {
         fastBusy = true;
-        void checkLive(uri, seq, 'fast', skip).then((q) => {
-          fastBusy = false;
-          if (done || !q) return;
-          setQuick(q);
-          if (q.said !== 'none') {
-            heardSomething = true;
-            // Confirm who said it right away instead of waiting for the next round.
-            if (!voicesBusy && Date.now() - lastVoices >= VOICES_MIN_GAP_MS) runVoices(uri);
-          }
-        });
+        track(
+          checkLive(uri, seq, 'fast', 0).then((q) => {
+            fastBusy = false;
+            if (done || liveCut.current || !q) return;
+            setQuick(q);
+            if (q.said !== 'none') {
+              heardSomething = true;
+              // Confirm who said it right away instead of waiting for the next round.
+              if (!voicesBusy && Date.now() - lastVoices >= VOICES_MIN_GAP_MS) runVoices(uri);
+            }
+          }),
+        );
       }
       if (!voicesBusy && heardSomething && Date.now() - lastVoices >= VOICES_EVERY_MS) runVoices(uri);
     };
@@ -140,7 +172,7 @@ export default function Record() {
 
   // Rolling mic level (dBFS -60..0 -> 0..1).
   useEffect(() => {
-    if (phase !== 'announcing' && phase !== 'recording') return;
+    if (phase !== 'recording') return;
     const t = setInterval(() => {
       const v = Math.max(0, Math.min(1, ((recorder.getStatus().metering ?? -160) + 60) / 60));
       setLevel((l) => [...l.slice(1), v]);
@@ -154,7 +186,8 @@ export default function Record() {
     return () => clearInterval(t);
   }, [phase]);
 
-  // Start: permission, then record and play the announcement into the recording (FR3).
+  // Play the announcement first, then open the mic. Cleaner consent (no announcement in the take)
+  // and the LED only turns on once we are actually recording.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -163,8 +196,6 @@ export default function Record() {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       if (cancelled) return;
-      recorder.record();
-      startedAt.current = Date.now();
       announce.play();
       haptic.impact();
       setPhase('announcing');
@@ -182,21 +213,58 @@ export default function Record() {
 
   useEffect(() => {
     if (phase !== 'announcing') return;
-    const t = setTimeout(() => setPhase((p) => (p === 'announcing' ? 'recording' : p)), ANNOUNCE_MS);
+    const t = setTimeout(() => {
+      if (stopping.current) return;
+      recorder.record();
+      startedAt.current = Date.now();
+      prepId.current = `phone-${startedAt.current}`;
+      haptic.impact();
+      setPhase('recording');
+    }, ANNOUNCE_MS + 250);
     return () => clearTimeout(t);
+    // recorder is a stable hook object; listing it would reset the announcement timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
-  // Timer runs from the start: the announcement is part of the recording (FR3).
+  // Timer is conversation time only: it starts when the mic does.
   useEffect(() => {
-    if (phase !== 'announcing' && phase !== 'recording') return;
+    if (phase !== 'recording') return;
     const t = setInterval(() => setSec((s) => s + 1), 1000);
     return () => clearInterval(t);
   }, [phase]);
 
-  // Android back must not silently end or discard a recording.
+  // Every 30 s, send the take so far so consent and transcription run while people still talk.
+  useEffect(() => {
+    if (phase !== 'recording' || !online) return;
+    const tick = () => {
+      if (liveCut.current || !recorder.uri || !prepId.current) return;
+      prepBusy.current += 1;
+      void warmPrep(recorder.uri, prepId.current, Math.round((Date.now() - startedAt.current) / 1000)).finally(() => {
+        prepBusy.current -= 1;
+        if (prepBusy.current === 0) {
+          prepIdle.current?.();
+          prepIdle.current = null;
+        }
+      });
+    };
+    const t = setInterval(tick, PREP_EVERY_MS);
+    const first = setTimeout(tick, PREP_EVERY_MS);
+    return () => {
+      clearInterval(t);
+      clearTimeout(first);
+    };
+  }, [phase, online, recorder]);
+
+  // Android back must not silently end or discard a recording. During the announcement nothing is kept yet.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (phase === 'announcing' || phase === 'recording') {
+      if (phase === 'announcing') {
+        stopping.current = true;
+        announce.pause();
+        router.back();
+        return true;
+      }
+      if (phase === 'recording') {
         haptic.warning();
         showToast({ message: 'Use Stop to end the recording' });
         return true;
@@ -204,23 +272,42 @@ export default function Record() {
       return phase === 'checking';
     });
     return () => sub.remove();
-  }, [phase, showToast]);
+  }, [phase, showToast, announce]);
+
+  const waitLive = () => {
+    if (liveBusy.current === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      liveIdle.current = resolve;
+      setTimeout(resolve, 5000);
+    });
+  };
+
+  const waitPrep = () => {
+    if (prepBusy.current === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      prepIdle.current = resolve;
+      setTimeout(resolve, 20_000);
+    });
+  };
 
   const stop = async () => {
+    if (stopping.current) return;
+    stopping.current = true;
+    liveCut.current = true;
     haptic.impact();
     announce.pause();
+    setStoppedAt(Date.now());
     setPhase('checking');
     AccessibilityInfo.announceForAccessibility('Recording stopped. Checking that everyone agreed.');
     try {
+      await waitLive();
+      await waitPrep();
       await recorder.stop();
-      const src = new File(recorder.uri!);
-      const ext = recorder.uri!.slice(recorder.uri!.lastIndexOf('.'));
-      const dest = new File(inbox(), `phone-${startedAt.current}${ext}`);
-      src.move(dest);
-      const crc = await fileCrc(dest);
-      const clientUploadId = `phone-${startedAt.current}-${crc}`;
-      const decided = whenDecided(clientUploadId);
-      await enqueue({ clientUploadId, uri: dest.uri, startedAt: startedAt.current, source: 'phone', crc32: crc, size: dest.size ?? 0 });
+      const uri = recorder.uri;
+      if (!uri) throw new Error('no_uri');
+      const kept = await keepPhoneRecording(uri, startedAt.current);
+      const decided = whenDecided(kept.clientUploadId);
+      await enqueue(kept);
       setStep(1);
       if (!online) {
         setPhase('queued');
@@ -234,6 +321,7 @@ export default function Record() {
       }
       setStep(3);
       await refresh();
+      await new Promise((r) => setTimeout(r, SHOW_DONE_MS));
       if (!left.current) router.replace(`/consent/${id}`);
     } catch {
       showToast({ message: 'Could not save the recording. Nothing was kept.' });
@@ -246,8 +334,37 @@ export default function Record() {
     if (phase === 'checking' && step === 1 && processing.some((p) => p.startedAt === startedAt.current)) setStep(2);
   }, [phase, step, processing]);
 
+  // Agent activity: poll the server's step trace for this recording while it is being checked.
+  useEffect(() => {
+    const id = processing.find((p) => p.startedAt === startedAt.current)?.recordingId;
+    if (phase === 'checking' && id) setRecordingId(id);
+  }, [phase, processing]);
+  useEffect(() => {
+    if (phase !== 'checking') return;
+    let alive = true;
+    const tick = async () => {
+      setNow(Date.now());
+      if (!recordingId) return;
+      try {
+        const r = await api.recording(recordingId);
+        if (alive) setAgentSteps(r.steps ?? []);
+      } catch {
+        // keep the last steps; the result still arrives via the upload queue
+      }
+    };
+    void tick();
+    const t = setInterval(() => void tick(), STEPS_EVERY_MS);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [phase, recordingId]);
+
   // FR5: same as a double press on the badge. Nothing saved, nothing uploaded.
   const deleteNow = async () => {
+    if (stopping.current) return;
+    stopping.current = true;
+    liveCut.current = true;
     haptic.warning();
     announce.pause();
     setPhase('deleted');
@@ -277,10 +394,10 @@ export default function Record() {
             {live ? (attendingTitle ? `Saving to ${attendingTitle}` : 'Phone recording') : phase === 'checking' ? 'After recording' : 'NetBadge'}
           </T>
           <T variant="heading">
-            {phase === 'announcing' ? 'Playing the announcement' : live ? (sec < 30 ? 'Waiting for everyone’s yes' : 'In conversation') : phase === 'checking' ? 'Checking consent' : ' '}
+            {phase === 'announcing' ? 'Playing the announcement' : live ? (liveState === 'agreed' || sec >= 30 ? 'In conversation' : 'Waiting for everyone’s yes') : phase === 'checking' ? 'Checking consent' : ' '}
           </T>
         </View>
-        {live ? <LivePill /> : null}
+        {phase === 'recording' ? <LivePill /> : null}
         {phase === 'checking' ? <Button kind="text" label="Close" onPress={close} /> : null}
       </View>
 
@@ -331,53 +448,40 @@ export default function Record() {
             </View>
             <View style={s.vsep} />
             <View style={s.summaryCol}>
-              <T variant="caption">Checking</T>
+              <T variant="caption">Working</T>
               <T style={s.summaryValue}>{`${wait}s`}</T>
             </View>
           </Card>
 
-          <ListGroup
-            header="Progress"
-            footer="Kept only if every voice said yes in the first 30 seconds. If not, the audio is deleted and only the time is shown."
-          >
-            {CHECK_STEPS.map((st, i) => (
-              <ListRow
-                key={st.title}
-                icon={
-                  i < step ? (
-                    <Check size={20} strokeWidth={2.25} color={color.accent} />
-                  ) : i === step ? (
-                    <ActivityIndicator size="small" color={color.accent} />
-                  ) : (
-                    <st.Icon size={20} strokeWidth={1.75} color={color.slate} />
-                  )
-                }
-                title={st.title}
-                subtitle={st.hint}
-                value={i < step ? 'Done' : i === step ? 'Now' : undefined}
-              />
-            ))}
-          </ListGroup>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space.lg }} showsVerticalScrollIndicator={false}>
+            <AgentSteps steps={[...deviceSteps(step, stoppedAt), ...agentSteps]} now={now} />
+            <T variant="caption" style={s.stepsFoot}>
+              Kept only if every voice said yes in the first 30 seconds. If not, the audio is deleted and only the time is shown. Steps show counts and rules, never what was said.
+            </T>
+          </ScrollView>
 
-          <View style={{ flex: 1 }} />
           <T variant="caption" style={{ textAlign: 'center', marginBottom: space.sm }}>
-            Usually under a minute. You can close this: checking continues and the result appears on Conversations.
+            Usually under a minute. You can close this: the agents keep working and the result appears on Conversations.
           </T>
           <Button kind="secondary" label="Continue in the background" onPress={close} />
         </Animated.View>
       ) : (
         <>
           <Card style={s.hero}>
-            <T
-              variant="display"
-              style={s.timer}
-              accessibilityRole="timer"
-              accessibilityLabel={`Elapsed ${Math.floor(sec / 60)} minutes ${sec % 60} seconds`}
-            >
-              {offset(sec)}
-            </T>
-            <Meter level={level} />
-            <Stages sec={sec} announcing={phase === 'announcing'} />
+            {phase === 'recording' ? (
+              <>
+                <T
+                  variant="display"
+                  style={s.timer}
+                  accessibilityRole="timer"
+                  accessibilityLabel={`Elapsed ${Math.floor(sec / 60)} minutes ${sec % 60} seconds`}
+                >
+                  {offset(sec)}
+                </T>
+                <Meter level={level} />
+              </>
+            ) : null}
+            <Stages sec={sec} announcing={phase === 'announcing'} agreed={liveState === 'agreed'} />
           </Card>
 
           {phase === 'announcing' ? (
@@ -396,7 +500,17 @@ export default function Record() {
           <View style={{ flex: 1 }} />
 
           <View style={s.controls}>
-            {liveRes?.decision === 'declined' ? (
+            {phase === 'announcing' ? (
+              <Button
+                kind="secondary"
+                label="Cancel"
+                onPress={() => {
+                  stopping.current = true;
+                  announce.pause();
+                  router.back();
+                }}
+              />
+            ) : liveRes?.decision === 'declined' ? (
               <>
                 <Button
                   kind="danger"
@@ -423,9 +537,11 @@ export default function Record() {
                 />
               </>
             )}
-            <T variant="caption" style={{ textAlign: 'center' }}>
-              On the badge: press once to stop, double press to delete.
-            </T>
+            {phase === 'recording' ? (
+              <T variant="caption" style={{ textAlign: 'center' }}>
+                On the badge: press once to stop, double press to delete.
+              </T>
+            ) : null}
           </View>
         </>
       )}
@@ -496,7 +612,7 @@ function LiveConsent({ res, quick, state }: { res: LiveResult | null; quick: Qui
       ) : null}
       {!no && !allYes ? (
         <T variant="caption" color={color.secondary}>
-          {state === 'closed' ? 'Consent window heard. ' : 'Keep talking. '}Checked again on the full recording after you stop.
+          {state === 'closed' ? 'Consent window heard. ' : 'Keep talking. '}The full check is already running in the background.
         </T>
       ) : null}
     </View>
@@ -514,13 +630,13 @@ function Meter({ level }: { level: number[] }) {
   );
 }
 
-/** Where the recording is: announcement, consent window (first 30 s), conversation. */
-function Stages({ sec, announcing }: { sec: number; announcing: boolean }) {
-  const consentEnd = 30;
+/** Where the recording is: announcement, consent window, conversation. Two yeses end the window early. */
+function Stages({ sec, announcing, agreed }: { sec: number; announcing: boolean; agreed: boolean }) {
+  const consentDone = agreed || sec >= 30;
   const items = [
     { label: 'Announcement', state: announcing ? 'now' : 'done' },
-    { label: 'Everyone says yes', state: announcing ? 'next' : sec < consentEnd ? 'now' : 'done' },
-    { label: 'Conversation', state: sec < consentEnd ? 'next' : 'now' },
+    { label: 'Everyone says yes', state: announcing ? 'next' : consentDone ? 'done' : 'now' },
+    { label: 'Conversation', state: !announcing && consentDone ? 'now' : 'next' },
   ] as const;
   return (
     <View style={s.stages}>
@@ -601,6 +717,7 @@ const s = StyleSheet.create({
   bigIcon: { width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: color.chip, marginBottom: space.sm },
   wide: { alignSelf: 'stretch', marginTop: space.lg },
   summary: { flexDirection: 'row', paddingVertical: space.lg, marginBottom: space.xl },
+  stepsFoot: { marginTop: space.sm, marginHorizontal: space.xs },
   summaryCol: { flex: 1, alignItems: 'center', gap: 2 },
   summaryValue: { fontFamily: font.display, fontSize: 20, lineHeight: 26, color: color.ink, fontVariant: ['tabular-nums'] },
   vsep: { width: StyleSheet.hairlineWidth, backgroundColor: color.borderSubtle },

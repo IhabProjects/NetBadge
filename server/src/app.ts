@@ -14,6 +14,7 @@ import { GOALS, INDUSTRIES, TOPICS } from './lib/vocab.js';
 import { deleteAudio, storeAudio, withAudioBuffer } from './pipeline/audio.js';
 import { CONSENT_WINDOW_SEC, liveConsent, quickConsent } from './pipeline/consent.js';
 import { processRecording, type Deps } from './pipeline/run.js';
+import { feedWarmup, warmupBusy } from './pipeline/warmup.js';
 import { agenticRoutes } from './routes/agentic.js';
 import { toWire } from './wire.js';
 
@@ -151,6 +152,31 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
       }
     });
 
+    /**
+     * Phone only: the audio-so-far, every ~30 s while still recording. Same consent rules as the
+     * finished upload. Audio is not stored. The later POST /v1/recordings with the same prepId
+     * (clientUploadId) reuses whatever this already decided / transcribed.
+     */
+    r.post('/v1/live/prep', async (req, reply) => {
+      const q = req.query as { prepId?: string; untilSec?: string };
+      const prepId = String(q.prepId ?? '').trim();
+      if (prepId.length < 8 || prepId.length > 100) return reply.code(400).send({ error: 'prep_id' });
+      const untilSec = Math.max(0, Math.min(60 * 60, Number(q.untilSec ?? 0) || 0));
+      if (warmupBusy(req.userId, prepId)) return reply.code(429).send({ error: 'busy' });
+      const file = await req.file();
+      if (!file) return reply.code(400).send({ error: 'audio_required' });
+      const data = await file.toBuffer();
+      if (data.length < 2000) return { decision: null, untilSec: 0 };
+      try {
+        const r = await feedWarmup(req.userId, prepId, data, deps, untilSec);
+        if (r.busy) return reply.code(429).send({ error: 'busy' });
+        return r;
+      } catch (e) {
+        req.log.warn({ err: (e as Error).message }, 'live prep failed');
+        return reply.code(502).send({ error: 'stt_failed' });
+      }
+    });
+
     // ---------- Recordings (FR11) ----------
     /**
      * multipart: audio (file), clientUploadId, startedAt (ms), source ("badge"|"phone").
@@ -227,7 +253,12 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
       const { id } = req.params as { id: string };
       const rec = await prisma.recording.findFirst({ where: { id, userId: req.userId }, include: { conversation: { select: { id: true } } } });
       if (!rec) return reply.code(404).send({ error: 'not_found' });
-      return { id: rec.id, status: rec.status, conversationId: rec.status === 'done' ? (rec.conversation?.id ?? null) : null };
+      return {
+        id: rec.id,
+        status: rec.status,
+        conversationId: rec.status === 'done' ? (rec.conversation?.id ?? null) : null,
+        steps: Array.isArray(rec.trace) ? rec.trace : [],
+      };
     });
 
     // ---------- Conversations (FR18-19) ----------
@@ -244,6 +275,14 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
       const row = await prisma.conversation.findFirst({ where: { id, userId: req.userId, recording: { status: 'done' } } });
       const c = row && toWire(row);
       return c ?? reply.code(404).send({ error: 'not_found' });
+    });
+
+    /** Agent steps that produced this conversation (metadata only, see pipeline/trace.ts). */
+    r.get('/v1/conversations/:id/steps', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const row = await prisma.conversation.findFirst({ where: { id, userId: req.userId }, select: { recording: { select: { trace: true } } } });
+      if (!row) return reply.code(404).send({ error: 'not_found' });
+      return Array.isArray(row.recording.trace) ? row.recording.trace : [];
     });
 
     /** FR19, NFR11: removes summary, transcript and audio. Row delete cascades; audio file removed first. */

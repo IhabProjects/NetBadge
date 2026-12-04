@@ -15,7 +15,7 @@ import { offset } from '@/data/format';
 import { useStore } from '@/data/store';
 import type { EventSummary } from '@/data/types';
 import { color, font, icon, layout, radius, space } from '@/theme';
-import { haptic, isIOS } from '@/theme/platform';
+import { haptic, iosBottomSearch, isIOS } from '@/theme/platform';
 
 /**
  * Home: events, each holding its conversations (PRD 7.1: the agent's output is the home screen).
@@ -81,17 +81,33 @@ export default function Events() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerSearchBarOptions: {
-            placeholder: 'Search people, companies, topics',
-            hideWhenScrolling: true,
-            tintColor: color.accent,
-            onChangeText: (e) => setQuery(e.nativeEvent.text),
-            onCancelButtonPress: () => setQuery(''),
-          },
-        }}
+      <Stack.SearchBar
+        placeholder="Search people, companies, topics"
+        hideWhenScrolling={!iosBottomSearch}
+        tintColor={color.accent}
+        allowToolbarIntegration={iosBottomSearch}
+        placement={iosBottomSearch ? 'automatic' : 'stacked'}
+        onChangeText={(e) => setQuery(e.nativeEvent.text)}
+        onCancelButtonPress={() => setQuery('')}
       />
+      {iosBottomSearch ? (
+        <Stack.Toolbar placement="bottom">
+          <Stack.Toolbar.SearchBarSlot />
+          <Stack.Toolbar.Spacer />
+          <Stack.Toolbar.Button
+            variant="prominent"
+            tintColor={color.accent}
+            accessibilityLabel="Start recording"
+            accessibilityHint="Opens the recording screen. The badge announces the recording first."
+            onPress={() => {
+              haptic.impact();
+              router.push('/record');
+            }}
+          >
+            Record
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+      ) : null}
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={s.content}
@@ -206,7 +222,7 @@ export default function Events() {
           </>
         ) : null}
       </ScrollView>
-      <RecordButton />
+      {iosBottomSearch ? null : <RecordButton />}
     </>
   );
 }
