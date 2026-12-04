@@ -6,9 +6,9 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import { ConversationRow, RowGroup, RowSep } from '@/components/ConversationRow';
 import { DiscoverFeed } from '@/components/DiscoverFeed';
-import { EmptyState, ErrorState, ListSkeleton, OfflineBanner } from '@/components/States';
+import { DemoBanner, EmptyState, ErrorState, ListSkeleton, OfflineBanner } from '@/components/States';
 import { ListGroup, ListRow, Pill, T } from '@/components/ui';
-import { api } from '@/data/api';
+import { api, demoMode } from '@/data/api';
 import { isShownAsAgreed } from '@/data/consent';
 import { dateTile, eventTitle, isUpcoming } from '@/data/events';
 import { offset } from '@/data/format';
@@ -115,11 +115,12 @@ export default function Events() {
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.accent} colors={[color.accent]} />}
       >
+        <DemoBanner visible={demoMode} />
         <OfflineBanner visible={!online}>You are offline. New recordings wait on the phone and upload later.</OfflineBanner>
 
         {status === 'loading' && events.length === 0 ? <ListSkeleton /> : null}
         {status === 'unconfigured' ? (
-          <ErrorState title="Server not set" body="Set EXPO_PUBLIC_API_URL in client/.env to the NetBadge server address, then restart the app." onRetry={load} />
+          <ErrorState title="Server not set" body="Set EXPO_PUBLIC_API_URL in client/.env to the NetBadge server address, or EXPO_PUBLIC_DEMO=1 to try the app with sample data. Then restart the app." onRetry={load} />
         ) : null}
         {status === 'error' && events.length === 0 ? <ErrorState body="We could not load your events. They are safe; check your connection." onRetry={load} /> : null}
 

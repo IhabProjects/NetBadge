@@ -4,12 +4,23 @@
  */
 import { fetch } from 'expo/fetch';
 
-import { API_URL, authHeaders } from './api';
+import { API_URL, authHeaders, demoMode } from './api';
+import { demoAsk } from './demo';
 import type { Answer } from './types';
 
 export type AskEvent = { type: 'step'; label: string } | { type: 'delta'; text: string } | { type: 'done'; answer: Answer } | { type: 'error'; message: string };
 
 export async function streamAsk(question: string, history: { role: 'user' | 'assistant'; content: string }[], onEvent: (e: AskEvent) => void, signal: AbortSignal): Promise<void> {
+  if (demoMode) {
+    const answer = await demoAsk(
+      question,
+      (label) => !signal.aborted && onEvent({ type: 'step', label }),
+      (text) => !signal.aborted && onEvent({ type: 'delta', text }),
+    );
+    if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    onEvent({ type: 'done', answer });
+    return;
+  }
   const res = await fetch(`${API_URL}/v1/ask/stream`, {
     method: 'POST',
     headers: { ...(await authHeaders()), 'content-type': 'application/json', accept: 'text/event-stream' },

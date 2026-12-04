@@ -1,4 +1,4 @@
-import { CloudOff, type LucideIcon, RotateCw } from 'lucide-react-native';
+import { CloudOff, FlaskConical, type LucideIcon, RotateCw } from 'lucide-react-native';
 import { ReactNode, useEffect } from 'react';
 import { StyleSheet, View, ViewStyle } from 'react-native';
 import Animated, {
@@ -109,6 +109,19 @@ export function OfflineBanner({ visible, children }: { visible: boolean; childre
         {children}
       </T>
     </Animated.View>
+  );
+}
+
+/** Shown only with EXPO_PUBLIC_DEMO=1, so sample data is never mistaken for real conversations. */
+export function DemoBanner({ visible }: { visible: boolean }) {
+  if (!visible) return null;
+  return (
+    <View style={s.banner} accessibilityRole="text">
+      <FlaskConical size={16} strokeWidth={1.75} color={color.ink} />
+      <T variant="caption" color={color.ink} style={{ flex: 1 }}>
+        Demo mode: sample data on this phone. No server, no AI calls, nothing is uploaded.
+      </T>
+    </View>
   );
 }
 

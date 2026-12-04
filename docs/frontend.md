@@ -68,3 +68,6 @@ Tag vocabulary = INDUSTRIES / GOALS / TOPICS in src/data/profile.tsx (server sho
 
 ## Agent transparency
 `components/AgentSteps.tsx`: timeline of every agent step (agent, what it does, outcome, model/tool, time; queued steps greyed). Record screen polls `/v1/recordings/:id` every 1 s while checking; consent result shows the final trace; conversation detail has "How NetBadge handled this" (expands). Ask shows each tool step live as a checklist.
+
+## Demo mode
+`EXPO_PUBLIC_DEMO=1`: `data/api.ts` `call()` → `data/demo.ts` (in-memory sample events, conversations, promises, discover, Ask, live consent, recording steps). Uploads and live checks never leave the phone; a phone take becomes a sample conversation. Home shows a demo banner. Off by default. Tests: `data/demo.test.ts`.

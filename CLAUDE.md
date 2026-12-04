@@ -4,7 +4,7 @@ Consent-first networking badge (hardware prototype: NBeta) + mobile app.
 Master prompt: ~/Downloads/NetBadge_ClaudeCode_Prompt.md. Plan: docs/plan.md.
 
 ## Status
-Phases 0-2 done (docs/phase-2.md). Backend + evals + firmware + real app flow built (no mock/demo data). Agentic layer: events home, finder/discover/prep, contact cards, ranking, follow-ups, promises, Ask (docs/backend.md).
+Phases 0-2 done (docs/phase-2.md). Backend + evals + firmware + real app flow built. Demo mode only behind EXPO_PUBLIC_DEMO=1 (client/src/data/demo.ts, sample data on the phone, for the professor); real flow has no mock data. Agentic layer: events home, finder/discover/prep, contact cards, ranking, follow-ups, promises, Ask (docs/backend.md).
 - server/ (docs/backend.md), firmware/ (firmware/README.md, XIAO ESP32-S3 Sense), app BLE transfer + upload queue + phone mic.
 - Tests/evals: docs/tests.md (TC-01..05 manual). FR7 text eval passes (rules); real-audio eval found + fixed the announcement-fragment bug.
 - Repo: github.com/IhabProjects/NetBadge (private).
@@ -32,6 +32,7 @@ Open: 7-image Higgsfield retry approved (9.75 cr) but blocked by daily limit (de
 ## Commands (client/)
 - Badge needs a dev build (BLE): `npx expo run:android`. Expo Go works for everything except the badge.
 - `client/.env`: EXPO_PUBLIC_API_URL=http://<LAN-IP>:8787
+- Demo (no server/key): `EXPO_PUBLIC_DEMO=1` in client/.env. Keep demo.ts in step when an API route or type changes (demo.test.ts covers every route).
 - `npm run check` = typecheck + lint + tests (run before every commit)
 - `npm test` (FR7 consent guard, LinkedIn helpers, CRC/protocol parity) · `npm run typecheck` · `npm run lint`
 - `npm run tokens` after editing design/tokens.json

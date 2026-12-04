@@ -1,14 +1,19 @@
 /**
  * HTTP client for the NetBadge server (server/). EXPO_PUBLIC_API_URL must be set, e.g. in client/.env:
  *   EXPO_PUBLIC_API_URL=http://192.168.1.20:8787   (the computer's LAN address, reachable from the phone)
+ * Or EXPO_PUBLIC_DEMO=1: no server at all, every call is answered on the phone with sample data (demo.ts).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
+import { demoCall } from './demo';
 
 import type { AgentStep, Answer, Brief, Channel, DiscoverFeed, DiscoverJob, Conversation, Draft, EventCandidate, EventDetail, EventSummary, Prep, PromiseRow, Ranking } from './types';
 
 const TOKEN_KEY = 'netbadge.token.v1';
+/** Demo mode: sample data on the phone, no server, no OpenAI key. Off unless EXPO_PUBLIC_DEMO=1. */
+export const demoMode = process.env.EXPO_PUBLIC_DEMO === '1' || process.env.EXPO_PUBLIC_DEMO === 'true';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
-export const apiConfigured = API_URL.length > 0;
+export const apiConfigured = demoMode || API_URL.length > 0;
 /** Dev sign-in: a token made with `npm run seed:user` on the server. Unset = one new account per install. */
 const FIXED_TOKEN = process.env.EXPO_PUBLIC_API_TOKEN ?? '';
 export const devSignIn = FIXED_TOKEN.length > 0;
@@ -35,6 +40,7 @@ function token(): Promise<string> {
 }
 
 export async function authHeaders(): Promise<Record<string, string>> {
+  if (demoMode) return {};
   return { authorization: `Bearer ${await token()}` };
 }
 
@@ -50,6 +56,7 @@ export class HttpError extends Error {
 }
 
 export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (demoMode) return demoCall<T>(path, init);
   const headers: Record<string, string> = await authHeaders();
   if (typeof init.body === 'string') headers['content-type'] = 'application/json';
   const res = await fetch(`${API_URL}${path}`, { ...init, headers: { ...headers, ...(init.headers as Record<string, string>) } });
@@ -126,6 +133,6 @@ export async function fetchProfile<P>(): Promise<P | null> {
 
 /** Best effort: the profile lives on the device first; the server copy feeds personalisation. */
 export function syncProfile(profile: object): void {
-  if (!apiConfigured) return;
+  if (!apiConfigured || demoMode) return;
   call('/v1/profile', { method: 'PUT', body: JSON.stringify(profile) }).catch(() => {});
 }

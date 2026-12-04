@@ -7,7 +7,8 @@
 import { AudioQuality, IOSOutputFormat, type RecordingOptions } from 'expo-audio';
 import { File, UploadType } from 'expo-file-system';
 
-import { API_URL, apiConfigured, authHeaders } from './api';
+import { API_URL, apiConfigured, authHeaders, demoMode } from './api';
+import { demoLive } from './demo';
 
 export const PHONE_RECORDING: RecordingOptions = {
   extension: '.wav',
@@ -40,6 +41,7 @@ export const mimeFor = (uri: string) => (uri.endsWith('.wav') ? 'audio/wav' : ur
 export async function checkLive(uri: string, seq: number, mode: 'fast', skip: number): Promise<QuickResult | null>;
 export async function checkLive(uri: string, seq: number, mode: 'voices', skip: number): Promise<LiveResult | null>;
 export async function checkLive(uri: string, seq: number, mode: 'fast' | 'voices', skip: number): Promise<QuickResult | LiveResult | null> {
+  if (demoMode) return demoLive(uri, mode);
   if (!apiConfigured) return null;
   try {
     const res = await new File(uri).upload(`${API_URL}/v1/live/consent?seq=${seq}&mode=${mode}&skip=${skip}`, {
@@ -58,7 +60,7 @@ export async function checkLive(uri: string, seq: number, mode: 'fast' | 'voices
 
 /** Snapshot of the take so far. The server starts consent / transcription while people are still talking. */
 export async function warmPrep(uri: string, prepId: string, untilSec: number): Promise<void> {
-  if (!apiConfigured) return;
+  if (!apiConfigured || demoMode) return;
   try {
     await new File(uri).upload(`${API_URL}/v1/live/prep?prepId=${encodeURIComponent(prepId)}&untilSec=${untilSec}`, {
       httpMethod: 'POST',

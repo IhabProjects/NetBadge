@@ -8,7 +8,8 @@ import { Directory, File, Paths, UploadType } from 'expo-file-system';
 
 import { crc32, crcHex } from '@/badge/bytes';
 
-import { api, API_URL, authHeaders, forgetToken } from './api';
+import { api, API_URL, authHeaders, demoMode, forgetToken } from './api';
+import { demoUpload } from './demo';
 import { mimeFor } from './liveConsent';
 
 export type Upload = {
@@ -127,18 +128,24 @@ export async function flushUploads(): Promise<number> {
       const qs = new URLSearchParams({ clientUploadId: u.clientUploadId, startedAt: String(u.startedAt), source: u.source, crc32: u.crc32 });
       let status = 0;
       let body = '';
-      try {
-        const res = await file.upload(`${API_URL}/v1/recordings?${qs}`, {
-          httpMethod: 'POST',
-          uploadType: UploadType.MULTIPART,
-          fieldName: 'audio',
-          mimeType: mimeFor(u.uri),
-          headers: await authHeaders(),
-        });
-        status = res.status;
-        body = res.body;
-      } catch {
-        status = 0; // network: stays queued
+      if (demoMode) {
+        // Demo: the take never leaves the phone. It is deleted below and replaced by a sample conversation.
+        status = 202;
+        body = JSON.stringify(demoUpload(u.startedAt));
+      } else {
+        try {
+          const res = await file.upload(`${API_URL}/v1/recordings?${qs}`, {
+            httpMethod: 'POST',
+            uploadType: UploadType.MULTIPART,
+            fieldName: 'audio',
+            mimeType: mimeFor(u.uri),
+            headers: await authHeaders(),
+          });
+          status = res.status;
+          body = res.body;
+        } catch {
+          status = 0; // network: stays queued
+        }
       }
       if (status === 200 || status === 202) {
         const { id } = JSON.parse(body) as { id: string };

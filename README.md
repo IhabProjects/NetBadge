@@ -19,6 +19,7 @@
 
 ## Contents
 
+0. **[Try it in 5 minutes (demo mode, no key)](#try-it-in-5-minutes-demo-mode)**
 1. [What it is](#what-it-is)
 2. [App tour](#app-tour)
 3. [How it works](#how-it-works)
@@ -35,6 +36,41 @@
 14. [What has been built](#what-has-been-built)
 15. [Roadmap](#roadmap)
 16. [Team](#team)
+
+---
+
+## Try it in 5 minutes (demo mode)
+
+You can open every screen of the app **without an OpenAI key, a server or a database**. Demo mode answers every request on the phone with sample data.
+
+**You need:** Node 22+ on your computer, and the **Expo Go** app on your phone (App Store / Play Store). Phone and computer on the same Wi-Fi.
+
+```bash
+git clone https://github.com/IhabProjects/NetBadge.git
+cd NetBadge/client
+npm install
+echo "EXPO_PUBLIC_DEMO=1" > .env
+npx expo start --go
+```
+
+Scan the QR code: with the iPhone camera, or from inside Expo Go on Android. The app opens in Expo Go. No phone? Press `i` (iOS simulator, needs Xcode) or `a` (Android emulator) in the same terminal.
+
+**What to try**
+
+| Screen | What you see |
+|---|---|
+| Onboarding | Profile, goals, LinkedIn link, and the consent pledge. Fill it in with anything you like. |
+| Home → My events | Three sample events: one today (you are attending it), one past, one upcoming. A banner says you are in demo mode. |
+| An event | Its brief, your goal, people ranked against that goal, open promises, and two conversations marked **Not recorded** (time and reason only, no content). Tap **Prepare me for this event** for a pitch, openers and questions. |
+| A conversation | The consent evidence (each voice's own yes), the summary with cited points, the contact card, and the transcript. Tap a point to jump to the moment it was said. **Draft a follow-up** writes a message in English or French. |
+| **Record** (on the event you are attending, or the Home toolbar) | The full phone flow: spoken announcement, live consent (two yeses appear after about 6 seconds), Stop, the agent steps, then the new conversation. In demo mode your audio is deleted on the phone and a sample conversation is shown instead. |
+| Ask | Ask about your conversations, for example *"Who can help me find an internship?"* or *"What did I promise?"*. Answers cite the transcript. |
+| Home → Discover / Find an event | Sample event search across sources, then add an event to your plan. |
+| Badge tab | Needs the real NBeta badge and a development build (Bluetooth). In Expo Go it shows that the badge is unavailable. |
+
+**What demo mode is not.** The sample answers are written by hand, not by AI. Nothing is uploaded, and the data resets when the app restarts. To see the real AI pipeline (speech-to-text, consent decision, summaries, agents), run the server: see [Getting started](#getting-started). It needs an OpenAI API key; ask the team if you need one.
+
+Demo mode is off unless `EXPO_PUBLIC_DEMO=1` is set. The code for it is in [`client/src/data/demo.ts`](client/src/data/demo.ts) and is tested in `demo.test.ts`.
 
 ---
 
@@ -641,6 +677,8 @@ Wiring, parts list, flashing and bench test: [firmware/README.md](firmware/READM
 
 ## Getting started
 
+Just want to see the app? Use [demo mode](#try-it-in-5-minutes-demo-mode): only step 2, with `EXPO_PUBLIC_DEMO=1`. The steps below run the **full** system.
+
 ### Prerequisites
 
 Node 22+, Docker, ffmpeg, an OpenAI API key. For the badge: PlatformIO. For Bluetooth in the app: a development build (`npx expo run:android` / `run:ios`), because Expo Go cannot load the BLE module.
@@ -667,7 +705,7 @@ npm run seed:user -- --password <pw> --profile seed/ihab.json
 ```bash
 cd client
 npm install
-echo "EXPO_PUBLIC_API_URL=http://<your LAN IP>:8787" > .env
+echo "EXPO_PUBLIC_API_URL=http://<your LAN IP>:8787" > .env   # or EXPO_PUBLIC_DEMO=1 for demo mode, no server
 echo "EXPO_PUBLIC_API_TOKEN=<pw>" >> .env      # optional, matches seed:user
 npx expo start --go               # Expo Go: everything except the badge
 npx expo run:android              # dev build: badge over Bluetooth
@@ -692,10 +730,11 @@ pio run -t upload && pio device monitor
 | `AI_DAILY_BUDGET_USD` | server | Daily cap for optional AI features (default 1) |
 | `EXPO_PUBLIC_API_URL` | client | Server address as the phone sees it |
 | `EXPO_PUBLIC_API_TOKEN` | client | Optional dev sign-in token |
+| `EXPO_PUBLIC_DEMO` | client | `1` = demo mode: sample data on the phone, no server or key. Off by default |
 
 ### Open it on your iPhone (Expo Go)
 
-1. Phone and computer on the same Wi-Fi. Server running (`npm run dev`).
+1. Phone and computer on the same Wi-Fi. Server running (`npm run dev`), or `EXPO_PUBLIC_DEMO=1` in `client/.env` (no server).
 2. `cd client && npx expo start --go`, then scan the QR code with the iPhone camera. It opens in Expo Go.
 3. Everything works in Expo Go except the badge (Bluetooth needs a development build).
 
