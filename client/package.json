@@ -55,6 +55,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "build:web": "node scripts/build-web.mjs dist",
+    "build:web:demo": "node scripts/build-web.mjs dist-demo --demo",
     "lint": "eslint src",
     "tokens": "cp ../design/tokens.json src/theme/tokens.json",
     "typecheck": "tsc --noEmit",

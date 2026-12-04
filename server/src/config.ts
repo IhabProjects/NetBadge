@@ -19,6 +19,14 @@ const Env = z.object({
   AI_DAILY_BUDGET_USD: z.coerce.number().min(0).default(1),
   /** Light model: consent, summary, Ask, prep, contact, follow-up. Ranking/finder stay on LLM_MODEL. */
   FAST_MODEL: z.string().default('gpt-5.4-mini'),
+  /** Comma-separated browser origins allowed to call the API, or * for any. */
+  CORS_ORIGINS: z.string().default('*'),
+  /** Requests per minute per IP, all routes. */
+  RATE_LIMIT_PER_MIN: z.coerce.number().int().min(1).default(120),
+  /** New accounts per hour per IP. */
+  REGISTER_PER_HOUR: z.coerce.number().int().min(1).default(10),
+  /** Requests per minute per IP to routes that call a paid model. */
+  AI_PER_MIN: z.coerce.number().int().min(1).default(15),
 });
 
 export const config = Env.parse(process.env);

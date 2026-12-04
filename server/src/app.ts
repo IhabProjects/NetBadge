@@ -1,9 +1,12 @@
+import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { crc32 } from 'node:zlib';
 
 import { z } from 'zod';
 
+import { config } from './config.js';
 import { prisma } from './db.js';
 import { CLIENT_EVENTS, logEvent } from './events.js';
 import type { Conversation as Row } from './generated/prisma/client.js';
@@ -51,7 +54,21 @@ const ProfileBody = z.object({
 const RatingBody = z.object({ target: z.enum(['transcript', 'summary']), score: z.number().int().min(1).max(5) });
 
 export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1024 * 1024 });
+  // trustProxy: behind a host's proxy (Railway), rate limits key on the caller's real IP.
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1024 * 1024, trustProxy: true });
+  // Browsers (the hosted web app) need CORS; native apps ignore it. Bearer tokens, no cookies.
+  const origins = config.CORS_ORIGINS === '*' ? true : config.CORS_ORIGINS.split(',').map((o) => o.trim());
+  await app.register(cors, { origin: origins, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], maxAge: 86400 });
+  // Per-IP limit on every route; stricter per-route limits below (account creation, AI calls).
+  await app.register(rateLimit, { max: config.RATE_LIMIT_PER_MIN, timeWindow: '1 minute', allowList: (req) => req.url === '/health' });
+  // Routes that call a paid model: tighter per-IP limit on top of the daily AI budget.
+  const AI_ROUTE = /^\/v1\/(ask(\/stream)?|events\/(find|discover)|discover\/refresh|events\/:id\/(rank|prep)|conversations\/:id\/followup|live\/prep|recordings)$/;
+  app.addHook('onRoute', (route) => {
+    const methods = ([] as string[]).concat(route.method);
+    if (methods.includes('POST') && AI_ROUTE.test(route.url)) {
+      route.config = { ...(route.config as object), rateLimit: { max: config.AI_PER_MIN, timeWindow: '1 minute' } };
+    }
+  });
   await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1, fields: 10 } });
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
@@ -72,7 +89,7 @@ export async function buildApp(deps: Deps, opts: { logger?: boolean } = {}) {
   app.get('/health', async () => ({ ok: true, stt: deps.stt.name, llm: deps.llm.name, aiBudget: budgetStatus() }));
 
   /** Creates an account and returns its token once. The app keeps it in secure storage. */
-  app.post('/v1/auth/register', async (_req, reply) => {
+  app.post('/v1/auth/register', { config: { rateLimit: { max: config.REGISTER_PER_HOUR, timeWindow: '1 hour' } } }, async (_req, reply) => {
     const token = newToken();
     const user = await prisma.user.create({ data: { tokenHash: sha256(token) } });
     return reply.code(201).send({ userId: user.id, token });
